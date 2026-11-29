@@ -15,12 +15,10 @@ interface KernelLogsProps {
 }
 
 export function KernelLogs({ logs }: KernelLogsProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
 
   return (
@@ -36,7 +34,7 @@ export function KernelLogs({ logs }: KernelLogsProps) {
         </span>
       </div>
       <ScrollArea className="h-[400px] w-full p-4 code-scrollbar">
-        <div ref={scrollRef} className="space-y-1">
+        <div className="space-y-1">
           {logs.length === 0 && (
             <div className="text-muted-foreground/40 animate-pulse italic">
               Waiting for compilation to start...
@@ -62,6 +60,7 @@ export function KernelLogs({ logs }: KernelLogsProps) {
               </span>
             </div>
           ))}
+          <div ref={bottomRef} />
         </div>
       </ScrollArea>
     </div>

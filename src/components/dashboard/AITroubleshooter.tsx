@@ -14,15 +14,18 @@ interface AITroubleshooterProps {
 export function AITroubleshooter({ logsText }: AITroubleshooterProps) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [result, setResult] = useState<AiBuildTroubleshootingAssistantOutput | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const handleAnalyze = async () => {
-    if (!logsText) return;
+    if (!logsText?.trim()) return;
     setIsAnalyzing(true);
+    setError(null);
     try {
       const output = await aiBuildTroubleshootingAssistant({ buildLog: logsText });
       setResult(output);
-    } catch (error) {
-      console.error("AI Analysis failed:", error);
+    } catch (err) {
+      console.error("AI Analysis failed:", err);
+      setError("AI analysis failed. Please try again.");
     } finally {
       setIsAnalyzing(false);
     }
@@ -43,7 +46,7 @@ export function AITroubleshooter({ logsText }: AITroubleshooterProps) {
           </div>
           <Button 
             onClick={handleAnalyze} 
-            disabled={isAnalyzing || !logsText}
+            disabled={isAnalyzing || !logsText?.trim()}
             variant="outline"
             className="border-secondary/50 text-secondary hover:bg-secondary/10"
           >
@@ -53,7 +56,12 @@ export function AITroubleshooter({ logsText }: AITroubleshooterProps) {
         </div>
       </CardHeader>
       <CardContent className="flex-1 p-0 overflow-hidden">
-        {result ? (
+        {error ? (
+          <div className="h-full flex flex-col items-center justify-center p-12 text-center text-destructive">
+            <AlertCircle className="h-8 w-8 mb-2" />
+            <p className="text-sm font-medium">{error}</p>
+          </div>
+        ) : result ? (
           <ScrollArea className="h-[500px] w-full p-6">
             <div className="space-y-6">
               <div className="space-y-2">
