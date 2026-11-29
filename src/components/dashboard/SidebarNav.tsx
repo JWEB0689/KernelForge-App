@@ -41,11 +41,12 @@ export function SidebarNav({ activeTab, onTabChange }: SidebarNavProps) {
                   <SidebarMenuButton
                     isActive={activeTab === item.id}
                     onClick={() => onTabChange(item.id)}
-                    className={`py-6 px-4 transition-all duration-200 ${
-                      activeTab === item.id 
-                        ? "bg-primary/10 text-primary border-r-2 border-primary" 
+                    className={cn(
+                      "py-6 px-4 transition-all duration-200",
+                      activeTab === item.id
+                        ? "bg-primary/10 text-primary border-r-2 border-primary"
                         : "text-sidebar-foreground hover:bg-muted/50"
-                    }`}
+                    )}
                   >
                     <item.icon className="h-5 w-5 mr-3" />
                     <span className="font-headline font-medium">{item.title}</span>

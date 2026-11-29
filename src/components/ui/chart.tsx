@@ -67,9 +67,11 @@ const ChartContainer = React.forwardRef<
 })
 ChartContainer.displayName = "Chart"
 
+import { Payload as RechartsPayload } from "recharts/types/types"
+
 const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
   const colorConfig = Object.entries(config).filter(
-    ([, config]) => config.theme || config.color
+    ([, itemConfig]) => itemConfig.theme || itemConfig.color
   )
 
   if (!colorConfig.length) {
@@ -139,7 +141,7 @@ const ChartTooltipContent = React.forwardRef<
       }
 
       const [item] = payload
-      const key = `${labelKey || item.dataKey || item.name || "value"}`
+      const key = labelKey || item.dataKey || item.name || "value"
       const itemConfig = getPayloadConfigFromPayload(config, item, key)
       const value =
         !labelKey && typeof label === "string"
@@ -186,7 +188,7 @@ const ChartTooltipContent = React.forwardRef<
         {!nestLabel ? tooltipLabel : null}
         <div className="grid gap-1.5">
           {payload.map((item, index) => {
-            const key = `${nameKey || item.name || item.dataKey || "value"}`
+            const key = nameKey || item.name || item.dataKey || "value"
             const itemConfig = getPayloadConfigFromPayload(config, item, key)
             const indicatorColor = color || item.payload.fill || item.color
 
@@ -286,7 +288,7 @@ const ChartLegendContent = React.forwardRef<
         )}
       >
         {payload.map((item) => {
-          const key = `${nameKey || item.dataKey || "value"}`
+          const key = nameKey || item.dataKey || "value"
           const itemConfig = getPayloadConfigFromPayload(config, item, key)
 
           return (
@@ -316,43 +318,39 @@ const ChartLegendContent = React.forwardRef<
 )
 ChartLegendContent.displayName = "ChartLegend"
 
-// Helper to extract item config from a payload.
+// Helper to extract item config from a Recharts payload item.
 function getPayloadConfigFromPayload(
   config: ChartConfig,
-  payload: unknown,
+  item: RechartsPayload<any, any>,
   key: string
-) {
-  if (typeof payload !== "object" || payload === null) {
-    return undefined
+): ChartConfig[string] | undefined {
+  let configLookupKey: string = key; // Default to the provided key
+
+  // Check if `item` directly has a string property matching `key`
+  // (e.g., if `key` is "name" and `item.name` is "Series A").
+  if (item && typeof item === "object" && key in item) {
+    const itemKeyValue = item[key as keyof typeof item];
+    if (typeof itemKeyValue === "string") {
+      configLookupKey = itemKeyValue;
+    }
   }
 
-  const payloadPayload =
-    "payload" in payload &&
-    typeof payload.payload === "object" &&
-    payload.payload !== null
-      ? payload.payload
-      : undefined
-
-  let configLabelKey: string = key
-
-  if (
-    key in payload &&
-    typeof payload[key as keyof typeof payload] === "string"
+  // If not, check the nested `item.payload` (the original data object) for a string property matching `key`
+  // (e.g., if `key` refers to a property within the original data object like `item.payload.country`).
+  else if (
+    item.payload &&
+    typeof item.payload === "object" &&
+    item.payload !== null &&
+    key in item.payload
   ) {
-    configLabelKey = payload[key as keyof typeof payload] as string
-  } else if (
-    payloadPayload &&
-    key in payloadPayload &&
-    typeof payloadPayload[key as keyof typeof payloadPayload] === "string"
-  ) {
-    configLabelKey = payloadPayload[
-      key as keyof typeof payloadPayload
-    ] as string
+    const payloadKeyValue = item.payload[key as keyof typeof item.payload];
+    if (typeof payloadKeyValue === "string") {
+      configLookupKey = payloadKeyValue;
+    }
   }
 
-  return configLabelKey in config
-    ? config[configLabelKey]
-    : config[key as keyof typeof config]
+  // Return the config entry, prioritizing `configLookupKey`, then falling back to the original `key`.
+  return config[configLookupKey] || config[key as keyof typeof config];
 }
 
 export {

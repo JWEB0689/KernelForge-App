@@ -9,7 +9,7 @@ import type {
 } from "@/components/ui/toast"
 
 const TOAST_LIMIT = 1
-const TOAST_REMOVE_DELAY = 1000000
+const TOAST_REMOVE_DELAY = 1000 // 1 second, allows for exit animation before unmounting
 
 type ToasterToast = ToastProps & {
   id: string
@@ -174,6 +174,9 @@ function toast({ ...props }: Toast) {
 function useToast() {
   const [state, setState] = React.useState<State>(memoryState)
 
+  // This effect runs once on mount to subscribe to global state changes
+  // and cleans up on unmount. The dependency array is empty to prevent
+  // re-running the subscription logic.
   React.useEffect(() => {
     listeners.push(setState)
     return () => {
@@ -182,7 +185,7 @@ function useToast() {
         listeners.splice(index, 1)
       }
     }
-  }, [state])
+  }, [])
 
   return {
     ...state,

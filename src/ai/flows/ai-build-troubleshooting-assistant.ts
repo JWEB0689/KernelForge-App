@@ -2,11 +2,6 @@
  * @fileOverview A Mock AI assistant for troubleshooting kernel build logs since the app is exported as a static Android APK.
  */
 
-export const AiBuildTroubleshootingAssistantInputSchema = {
-  buildLog: 'string',
-  deviceInfo: 'object',
-};
-
 export type AiBuildTroubleshootingAssistantInput = {
   buildLog: string;
   deviceInfo?: {
@@ -15,12 +10,6 @@ export type AiBuildTroubleshootingAssistantInput = {
     gkiVersion?: string;
     kmiVersion?: string;
   };
-};
-
-export const AiBuildTroubleshootingAssistantOutputSchema = {
-  summary: 'string',
-  identifiedErrors: 'array',
-  suggestedSolutions: 'array',
 };
 
 export type AiBuildTroubleshootingAssistantOutput = {

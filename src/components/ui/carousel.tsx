@@ -23,7 +23,7 @@ type CarouselProps = {
 
 type CarouselContextProps = {
   carouselRef: ReturnType<typeof useEmblaCarousel>[0]
-  api: ReturnType<typeof useEmblaCarousel>[1]
+  api: CarouselApi // Use the already defined CarouselApi type for consistency
   scrollPrev: () => void
   scrollNext: () => void
   canScrollPrev: boolean
@@ -68,13 +68,13 @@ const Carousel = React.forwardRef<
     const [canScrollPrev, setCanScrollPrev] = React.useState(false)
     const [canScrollNext, setCanScrollNext] = React.useState(false)
 
-    const onSelect = React.useCallback((api: CarouselApi) => {
-      if (!api) {
+    // `onSelect` only uses state setters and its own parameter, so no external dependencies.
+    const onSelect = React.useCallback((carouselApi: CarouselApi) => {
+      if (!carouselApi) {
         return
       }
-
-      setCanScrollPrev(api.canScrollPrev())
-      setCanScrollNext(api.canScrollNext())
+      setCanScrollPrev(carouselApi.canScrollPrev())
+      setCanScrollNext(carouselApi.canScrollNext())
     }, [])
 
     const scrollPrev = React.useCallback(() => {
@@ -111,23 +111,23 @@ const Carousel = React.forwardRef<
         return
       }
 
-      onSelect(api)
+      onSelect(api) // Pass the current API instance to the callback
       api.on("reInit", onSelect)
       api.on("select", onSelect)
 
       return () => {
         api?.off("select", onSelect)
+        api?.off("reInit", onSelect) // Add cleanup for reInit listener
       }
-    }, [api, onSelect])
+    }, [api, onSelect]) // `onSelect` is stable, `api` is also stable after initial render
 
     return (
       <CarouselContext.Provider
         value={{
           carouselRef,
-          api: api,
-          opts,
-          orientation:
-            orientation || (opts?.axis === "y" ? "vertical" : "horizontal"),
+          api, // Shorthand for api: api
+          opts, // opts is part of CarouselProps, which is part of CarouselContextProps
+          orientation, // orientation is part of CarouselProps, which is part of CarouselContextProps, and has a default value
           scrollPrev,
           scrollNext,
           canScrollPrev,
