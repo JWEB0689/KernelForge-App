@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -16,16 +15,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { KernelLogs } from "@/components/dashboard/KernelLogs";
 import { AITroubleshooter } from "@/components/dashboard/AITroubleshooter";
 import { useToast } from "@/hooks/use-toast";
-import { 
-  Cpu, 
-  Settings2, 
-  Terminal, 
-  Download, 
-  Play, 
-  RefreshCcw, 
-  Save, 
-  ShieldAlert, 
-  Zap, 
+import {
+  Cpu,
+  Settings2,
+  Terminal,
+  Play,
+  RefreshCcw,
+  Save,
+  ShieldAlert,
+  Zap,
   CheckCircle2,
   FolderOpen,
   Box,
@@ -41,11 +39,18 @@ import {
   EyeOff
 } from "lucide-react";
 
+interface LogEntry {
+  id: string;
+  timestamp: string;
+  level: "info" | "error" | "warning" | "success";
+  message: string;
+}
+
 export default function KernelcrafterDashboard() {
   const [activeTab, setActiveTab] = useState("dashboard");
   const [isBuilding, setIsBuilding] = useState(false);
   const [buildProgress, setBuildProgress] = useState(0);
-  const [logs, setLogs] = useState<any[]>([]);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
   const { toast } = useToast();
   
   // Setup States
