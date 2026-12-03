@@ -43,3 +43,14 @@ jobs:
       pr_number: ${{ github.event.issue.number }}
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+  # Sign-Off checkbox — ticking 'Sign-Off & Commit All Fixes' on the review
+  # or fixer comment (an edited comment) applies every fix in one shot
+  sign-off-checkbox:
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'edited' && github.event.issue.pull_request && github.event.sender.type != 'Bot' && contains(github.event.comment.body, '- [x] <!-- muse-sign-off -->') }}
+    uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_autofix.yml@main
+    with:
+      mode: pr
+      pr_number: ${{ github.event.issue.number }}
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
