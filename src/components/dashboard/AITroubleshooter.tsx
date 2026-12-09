@@ -71,33 +71,37 @@ export function AITroubleshooter({ logsText }: AITroubleshooterProps) {
                 </p>
               </div>
 
-              <div className="space-y-3">
-                <h4 className="text-sm font-headline font-bold uppercase tracking-widest text-secondary flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4" /> Identified Errors
-                </h4>
-                <div className="grid gap-2">
-                  {result.identifiedErrors.map((err, i) => (
-                    <div key={i} className="flex gap-3 text-sm bg-red-500/5 border border-red-500/20 p-3 rounded-lg">
-                      <span className="text-red-400 font-bold shrink-0">E0{i + 1}</span>
-                      <span className="text-foreground/90">{err}</span>
-                    </div>
-                  ))}
+              {result.identifiedErrors && result.identifiedErrors.length > 0 && (
+                <div className="space-y-3">
+                  <h4 className="text-sm font-headline font-bold uppercase tracking-widest text-secondary flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4" /> Identified Errors
+                  </h4>
+                  <div className="grid gap-2">
+                    {result.identifiedErrors.map((err, i) => (
+                      <div key={i} className="flex gap-3 text-sm bg-red-500/5 border border-red-500/20 p-3 rounded-lg">
+                        <span className="text-red-400 font-bold shrink-0">E{String(i + 1).padStart(2, "0")}</span>
+                        <span className="text-foreground/90">{err}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="space-y-3">
-                <h4 className="text-sm font-headline font-bold uppercase tracking-widest text-primary flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4" /> Suggested Solutions
-                </h4>
-                <div className="grid gap-2">
-                  {result.suggestedSolutions.map((sol, i) => (
-                    <div key={i} className="flex gap-3 text-sm bg-primary/5 border border-primary/20 p-3 rounded-lg">
-                      <ChevronRight className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                      <span className="text-foreground/90">{sol}</span>
-                    </div>
-                  ))}
+              {result.suggestedSolutions && result.suggestedSolutions.length > 0 && (
+                <div className="space-y-3">
+                  <h4 className="text-sm font-headline font-bold uppercase tracking-widest text-primary flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4" /> Suggested Solutions
+                  </h4>
+                  <div className="grid gap-2">
+                    {result.suggestedSolutions.map((sol, i) => (
+                      <div key={i} className="flex gap-3 text-sm bg-primary/5 border border-primary/20 p-3 rounded-lg">
+                        <ChevronRight className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                        <span className="text-foreground/90">{sol}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </ScrollArea>
         ) : (

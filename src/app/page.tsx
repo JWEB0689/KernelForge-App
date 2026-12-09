@@ -75,7 +75,7 @@ export default function KernelcrafterDashboard() {
   
   const addLog = (message: string, level: "info" | "error" | "warning" | "success" = "info") => {
     setLogs(prev => [...prev, {
-      id: Math.random().toString(36),
+      id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2),
       timestamp: new Date().toLocaleTimeString(),
       level,
       message

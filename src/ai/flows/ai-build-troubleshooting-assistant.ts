@@ -30,7 +30,7 @@ export type AiBuildTroubleshootingAssistantOutput = {
 };
 
 export async function aiBuildTroubleshootingAssistant(
-  input: AiBuildTroubleshootingAssistantInput
+  _input: AiBuildTroubleshootingAssistantInput
 ): Promise<AiBuildTroubleshootingAssistantOutput> {
   // Mock response for the static export
   return new Promise((resolve) => {
