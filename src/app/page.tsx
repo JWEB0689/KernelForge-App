@@ -1,6 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { Directory, Filesystem } from "@capacitor/filesystem";
+import { Share } from "@capacitor/share";
+import { createAnyKernelPackage } from "@/lib/anykernel-package";
 import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
@@ -8,27 +12,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { KernelLogs } from "@/components/dashboard/KernelLogs";
-import { AITroubleshooter } from "@/components/dashboard/AITroubleshooter";
 import { useToast } from "@/hooks/use-toast";
 import {
   Cpu,
   Settings2,
   Terminal,
-  Play,
-  RefreshCcw,
   Save,
   ShieldAlert,
   Zap,
-  CheckCircle2,
-  FolderOpen,
   Box,
-  Binary,
-  FileDown,
   Activity,
   Globe,
   GitBranch,
@@ -46,11 +42,53 @@ interface LogEntry {
   message: string;
 }
 
+async function deliverFile(blob: Blob, filename: string, shareText: string) {
+  const safeFilename = filename.replace(/[^A-Za-z0-9._+-]/g, "-");
+  if (Capacitor.isNativePlatform()) {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== "string") {
+          reject(new Error("Could not read the generated ZIP for Android sharing."));
+          return;
+        }
+        resolve(reader.result);
+      };
+      reader.onerror = () => reject(reader.error ?? new Error("Could not read the generated ZIP."));
+      reader.readAsDataURL(blob);
+    });
+    const uri = await Filesystem.writeFile({
+      path: safeFilename,
+      data: dataUrl.slice(dataUrl.indexOf(",") + 1),
+      directory: Directory.Cache,
+    });
+    await Share.share({
+      title: safeFilename,
+      text: shareText,
+      files: [uri.uri],
+      dialogTitle: "Save or share kernel package",
+    });
+    return;
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = safeFilename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 export default function KernelcrafterDashboard() {
   const [activeTab, setActiveTab] = useState("dashboard");
-  const [isBuilding, setIsBuilding] = useState(false);
-  const [buildProgress, setBuildProgress] = useState(0);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [templateFile, setTemplateFile] = useState<File | null>(null);
+  const [kernelFile, setKernelFile] = useState<File | null>(null);
+  const [kernelFilename, setKernelFilename] = useState("Image.lz4-dtb");
+  const [packageFilename, setPackageFilename] = useState("AnyKernel3-kernel.zip");
+  const [isPackaging, setIsPackaging] = useState(false);
   const { toast } = useToast();
   
   // Setup States
@@ -82,116 +120,82 @@ export default function KernelcrafterDashboard() {
     }]);
   };
 
-  const startBuild = () => {
-    setIsBuilding(true);
-    setBuildProgress(0);
-    setLogs([]);
-    addLog(`Initializing build environment for ${deviceModel} (${deviceCodename})...`, "info");
-    addLog(`Targeting GKI: ${gkiVersion} | KMI: ${kmiVersion}`, "info");
-    addLog(`Fetching source from: ${kernelUrl} [${kernelBranch}]`, "info");
-    
-    if (kernelSu) {
-      const variantName = ksuVariant === "next" ? "KernelSU-Next" : "Official KernelSU";
-      addLog(`Applying ${variantName} patches for ${kmiVersion}...`, "success");
-    }
-    
-    if (susfs) {
-      addLog(`Integrating SUSFS from branch: ${susfsBranch}...`, "success");
-    }
+  const createFlashableZip = async () => {
+    if (!templateFile || !kernelFile || isPackaging) return;
 
-    if (noMount) {
-      addLog("Applying NoMount patches by maxsteeel for filesystem hiding...", "success");
+    setIsPackaging(true);
+    addLog("Validating AnyKernel3 template and kernel image...", "info");
+    try {
+      const { blob, otherKernelImages } = await createAnyKernelPackage(
+        templateFile,
+        kernelFile,
+        kernelFilename
+      );
+      const safeFilename = packageFilename.trim().replace(/[^A-Za-z0-9._+-]/g, "-");
+      const downloadName = safeFilename.toLowerCase().endsWith(".zip")
+        ? safeFilename
+        : `${safeFilename}.zip`;
+      await deliverFile(blob, downloadName, "AnyKernel3 kernel package");
+
+      addLog(`Created ${downloadName} from the supplied AnyKernel3 template.`, "success");
+      if (otherKernelImages.length > 0) {
+        addLog(
+          `Template also contains other kernel images: ${otherKernelImages.join(", ")}. Verify the installer uses ${kernelFilename}.`,
+          "warning"
+        );
+      }
+      toast({
+        title: "Package created",
+        description: "The ZIP contains your uploaded kernel image and AnyKernel3 template.",
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not create the ZIP package.";
+      addLog(message, "error");
+      toast({ title: "Package failed", description: message, variant: "destructive" });
+    } finally {
+      setIsPackaging(false);
     }
-    
-    if (bbr) addLog("Enabling TCP BBR v3 Congestion Control...", "success");
-    
-    addLog(`Configuring kernel: ${deviceCodename}_defconfig`, "info");
-    addLog("Starting compilation with " + compiler + "...", "info");
   };
 
-  const downloadKernel = () => {
-    if (buildProgress < 100) return;
-    
-    addLog("Preparing kernel image for download...", "info");
-    
-    const dummyContent = `LineageOS Kernel Image for ${deviceModel} (${deviceCodename})\nGKI: ${gkiVersion}\nKMI: ${kmiVersion}\nPatches: ${kernelSu ? ksuVariant : 'None'}, ${susfs ? 'SUSFS' : ''}, ${noMount ? 'NoMount' : ''}\nOptimizations: ${bbr ? 'BBRv3' : 'Standard'}`;
-    const blob = new Blob([dummyContent], { type: "application/octet-stream" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `Image-${deviceCodename}.lz4-dtb`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    
-    // Slight delay before revoking to ensure download starts
-    setTimeout(() => URL.revokeObjectURL(url), 100);
-    
-    toast({
-      title: "Download Started",
-      description: `Kernel image (Image-${deviceCodename}.lz4-dtb) is being downloaded.`,
+  const exportLogs = async () => {
+    if (logs.length === 0) return;
+    const blob = new Blob([logs.map((entry) => `[${entry.timestamp}] ${entry.level}: ${entry.message}`).join("\n")], {
+      type: "text/plain",
     });
-    
-    addLog("Kernel image download initiated.", "success");
-  };
-
-  const createFlashableZip = () => {
-    if (buildProgress < 100) return;
-    
-    addLog("Packaging kernel with AnyKernel3 template...", "info");
-    
-    // Simulate ZIP creation
-    const dummyZipContent = `AnyKernel3 ZIP Package for ${deviceModel}\nDevice: ${deviceCodename}\nKernel Image: Image-${deviceCodename}.lz4-dtb\nCreated with K-CRAFTER\nIncluded Patches: KSU-${ksuVariant}, SUSFS, NoMount`;
-    const blob = new Blob([dummyZipContent], { type: "application/zip" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `AnyKernel3-Lineage-${deviceCodename}.zip`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    
-    // Slight delay before revoking to ensure download starts
-    setTimeout(() => URL.revokeObjectURL(url), 100);
-    
-    addLog("Generating AnyKernel3 zip: AnyKernel3-Lineage-" + deviceCodename + ".zip", "success");
-    toast({
-      title: "Flashable ZIP Ready",
-      description: "AnyKernel3 package has been generated and downloaded successfully.",
-    });
-  };
-
-  useEffect(() => {
-    if (isBuilding && buildProgress < 100) {
-      const timer = setTimeout(() => {
-        const nextProgress = buildProgress + Math.floor(Math.random() * 5) + 1;
-        setBuildProgress(Math.min(nextProgress, 100));
-        
-        if (nextProgress % 10 === 0) {
-          addLog(`Compiling: [${nextProgress}%] drivers/soc/qcom/...`, "info");
-        }
-        if (nextProgress === 25 && bbr) {
-          addLog("Compiling net/ipv4/tcp_bbr.c", "info");
-        }
-        if (nextProgress === 40 && noMount) {
-          addLog("Patching fs/namespace.c with NoMount hooks", "info");
-        }
-        if (nextProgress === 100) {
-          setIsBuilding(false);
-          addLog("Build completed successfully!", "success");
-          addLog(`Kernel Image: out/arch/arm64/boot/Image-${deviceCodename}.lz4-dtb`, "success");
-          addLog("Ready for packaging.", "info");
-          toast({
-            title: "Build Successful",
-            description: "Your kernel image is ready for download.",
-          });
-        }
-      }, 500);
-      return () => clearTimeout(timer);
+    try {
+      await deliverFile(blob, "kernelforge-log.txt", "KernelForge activity log");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not export the activity log.";
+      toast({ title: "Log export failed", description: message, variant: "destructive" });
     }
-  }, [isBuilding, buildProgress, toast, bbr, deviceCodename, noMount]);
+  };
 
-  const logsText = logs.map(l => `[${l.timestamp}] ${l.message}`).join("\n");
+  const exportConfiguration = async () => {
+    const config = {
+      kernelUrl,
+      kernelBranch,
+      deviceModel,
+      deviceCodename,
+      gkiVersion,
+      kmiVersion,
+      compiler,
+      projectPath,
+      kernelSu,
+      ksuVariant,
+      susfs,
+      susfsBranch,
+      noMount,
+      bbr,
+    };
+    const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
+    try {
+      await deliverFile(blob, `kernelforge-${deviceCodename || "project"}-config.json`, "KernelForge project configuration");
+      toast({ title: "Configuration exported", description: "Saved your current settings as a JSON file." });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not export the configuration.";
+      toast({ title: "Configuration export failed", description: message, variant: "destructive" });
+    }
+  };
 
   return (
     <SidebarProvider>
@@ -209,25 +213,10 @@ export default function KernelcrafterDashboard() {
           <div className="flex items-center gap-3">
             <div className="hidden md:flex flex-col items-end mr-4">
               <span className="text-[10px] text-muted-foreground uppercase tracking-widest font-headline">Status</span>
-              <span className={`text-xs font-bold ${isBuilding ? "text-secondary animate-pulse" : "text-primary"}`}>
-                {isBuilding ? "System Building..." : buildProgress === 100 ? "Build Finished" : "Ready to Build"}
-              </span>
+              <span className="text-xs font-bold text-primary">Ready to package</span>
             </div>
-            {buildProgress === 100 && (activeTab === "flashable" ? (
-               <Button size="sm" onClick={createFlashableZip} className="h-9 bg-secondary text-secondary-foreground hover:bg-secondary/90 purple-glow">
-                <FileArchive className="h-4 w-4 mr-2" /> Generate ZIP
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" onClick={downloadKernel} className="h-9 border-primary/50 text-primary hover:bg-primary/10 neon-glow">
-                <FileDown className="h-4 w-4 mr-2" /> Download Image
-              </Button>
-            ))}
-            <Button size="sm" variant="outline" className="h-9 border-border hover:bg-muted/30">
-              <RefreshCcw className="h-4 w-4 mr-2" /> Sync Source
-            </Button>
-            <Button size="sm" onClick={startBuild} disabled={isBuilding} className="h-9 bg-primary text-primary-foreground hover:bg-primary/90 neon-glow">
-              {isBuilding ? <RefreshCcw className="h-4 w-4 animate-spin mr-2" /> : <Play className="h-4 w-4 mr-2" />}
-              {isBuilding ? "Compiling..." : "Build Kernel"}
+            <Button size="sm" onClick={() => setActiveTab("flashable")} className="h-9 bg-primary text-primary-foreground hover:bg-primary/90 neon-glow">
+              <FileArchive className="h-4 w-4 mr-2" /> Create package
             </Button>
           </div>
         </header>
@@ -242,11 +231,9 @@ export default function KernelcrafterDashboard() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <Cpu className="h-5 w-5 text-primary" />
-                        <CardTitle className="font-headline">Build Overview</CardTitle>
+                        <CardTitle className="font-headline">Kernel Package Workspace</CardTitle>
                       </div>
-                      {buildProgress === 100 && (
-                        <Badge className="bg-primary/20 text-primary border-primary/30 animate-pulse">Build Ready</Badge>
-                      )}
+                      <Badge variant="outline" className="border-primary/30 text-primary">Local processing</Badge>
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-6">
@@ -264,41 +251,19 @@ export default function KernelcrafterDashboard() {
                         <div className="text-sm font-bold font-headline truncate">{gkiVersion}</div>
                       </div>
                       <div className="p-4 rounded-lg bg-muted/20 border border-border/30">
-                        <div className="text-[10px] uppercase text-muted-foreground tracking-widest mb-1">Compiler</div>
-                        <div className="text-sm font-bold font-headline truncate">{compiler}</div>
+                        <div className="text-[10px] uppercase text-muted-foreground tracking-widest mb-1">Kernel Image</div>
+                        <div className="text-sm font-bold font-headline truncate">{kernelFile?.name ?? "Not selected"}</div>
                       </div>
                     </div>
                     
-                    <div className="space-y-2">
-                      <div className="flex justify-between text-sm mb-1">
-                        <span className="text-muted-foreground">Compilation Progress</span>
-                        <span className="font-code text-primary">{buildProgress}%</span>
-                      </div>
-                      <Progress value={buildProgress} className="h-2 bg-muted" />
-                    </div>
-
-                    <div className="space-y-3">
-                      <Label className="text-xs uppercase tracking-widest text-muted-foreground">Active Modules</Label>
-                      <div className="flex flex-wrap gap-2">
-                        {kernelSu && <Badge className="bg-primary/20 text-primary border-primary/30">{ksuVariant === "next" ? "KernelSU-Next" : "KernelSU"}</Badge>}
-                        {susfs && <Badge className="bg-secondary/20 text-secondary border-secondary/30">SUSFS {susfsBranch}</Badge>}
-                        {noMount && <Badge className="bg-orange-500/20 text-orange-400 border-orange-500/30">NoMount</Badge>}
-                        {bbr && <Badge className="bg-blue-500/20 text-blue-400 border-blue-500/30">TCP BBR v3</Badge>}
-                        <Badge variant="outline" className="border-border text-muted-foreground">WireGuard</Badge>
-                      </div>
-                    </div>
+                    <CardDescription>
+                      Kernel builds, firmware downloads, and patch application are not run by this app. Compile and patch the kernel with your device&apos;s supported toolchain, then package the resulting image here.
+                    </CardDescription>
                   </CardContent>
                   <CardFooter className="flex justify-end gap-3 border-t border-border/20 pt-4 bg-muted/5">
-                    {buildProgress === 100 && (
-                      <>
-                        <Button variant="outline" onClick={createFlashableZip} className="border-secondary/50 text-secondary hover:bg-secondary/10">
-                          <FileArchive className="h-4 w-4 mr-2" /> AnyKernel3 ZIP
-                        </Button>
-                        <Button onClick={downloadKernel} className="bg-primary text-primary-foreground hover:bg-primary/90">
-                          <FileDown className="h-4 w-4 mr-2" /> Download Image
-                        </Button>
-                      </>
-                    )}
+                    <Button onClick={() => setActiveTab("flashable")} className="bg-primary text-primary-foreground hover:bg-primary/90">
+                      <FileArchive className="h-4 w-4 mr-2" /> Package a kernel image
+                    </Button>
                   </CardFooter>
                 </Card>
 
@@ -320,14 +285,14 @@ export default function KernelcrafterDashboard() {
                     </div>
                     <div className="flex justify-between items-center py-2 border-b border-border/20">
                       <span className="text-sm text-muted-foreground">NoMount Patch</span>
-                      <span className="text-xs text-primary">{noMount ? "Active" : "Disabled"}</span>
+                      <span className="text-xs text-muted-foreground">Configuration only</span>
                     </div>
                     <div className="flex justify-between items-center py-2">
-                      <span className="text-sm text-muted-foreground">Compiler Load</span>
-                      <span className="text-sm font-code text-secondary">88%</span>
+                      <span className="text-sm text-muted-foreground">Template</span>
+                      <span className="text-xs font-code">{templateFile?.name ?? "Not selected"}</span>
                     </div>
                     <div className="pt-4">
-                      <Button variant="outline" className="w-full border-border/50 text-xs">View History</Button>
+                      <Button variant="outline" onClick={() => setActiveTab("flashable")} className="w-full border-border/50 text-xs">Open package creator</Button>
                     </div>
                   </CardContent>
                 </Card>
@@ -344,7 +309,7 @@ export default function KernelcrafterDashboard() {
                   <CardTitle className="font-headline text-2xl flex items-center gap-2">
                     <Settings2 className="h-6 w-6 text-primary" /> Project Setup
                   </CardTitle>
-                  <CardDescription>Configure your kernel source and target device compatibility</CardDescription>
+                  <CardDescription>Record build settings for your external kernel build environment. This app does not fetch or compile this source.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
                   <div className="grid gap-6">
@@ -425,10 +390,8 @@ export default function KernelcrafterDashboard() {
 
                     <div className="space-y-2">
                       <Label>Kernel Local Path (for compilation)</Label>
-                      <div className="flex gap-2">
-                        <Input value={projectPath} onChange={(e) => setProjectPath(e.target.value)} className="bg-muted/20" />
-                        <Button variant="outline" size="icon"><FolderOpen className="h-4 w-4" /></Button>
-                      </div>
+                      <Input value={projectPath} onChange={(e) => setProjectPath(e.target.value)} className="bg-muted/20" />
+                      <p className="text-xs text-muted-foreground">Reference only; the app cannot access or compile a path on your device.</p>
                     </div>
 
                     <div className="space-y-2">
@@ -442,13 +405,19 @@ export default function KernelcrafterDashboard() {
                   </div>
                 </CardContent>
                 <CardFooter className="bg-muted/10 border-t border-border/30 pt-4">
-                  <Button className="ml-auto neon-glow"><Save className="h-4 w-4 mr-2" /> Save Configuration</Button>
+                  <Button onClick={exportConfiguration} className="ml-auto neon-glow"><Save className="h-4 w-4 mr-2" /> Export Configuration</Button>
                 </CardFooter>
               </Card>
             )}
 
             {activeTab === "patching" && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-4">
+                <Card className="border-yellow-500/30 bg-yellow-500/5">
+                  <CardContent className="p-4 text-sm text-yellow-200">
+                    These switches are build notes only. KernelSU, SUSFS, and NoMount are not downloaded or patched into your source by this app.
+                  </CardContent>
+                </Card>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <Card className="border-border/50 overflow-hidden">
                   <div className="h-1 bg-primary neon-glow" />
                   <CardHeader>
@@ -518,6 +487,7 @@ export default function KernelcrafterDashboard() {
                     </div>
                   </CardContent>
                 </Card>
+                </div>
               </div>
             )}
 
@@ -529,16 +499,10 @@ export default function KernelcrafterDashboard() {
                   </h2>
                   <div className="flex gap-2">
                     <Button variant="outline" size="sm" onClick={() => setLogs([])}>Clear Console</Button>
-                    <Button variant="outline" size="sm" onClick={downloadKernel} disabled={buildProgress < 100} className="border-primary/50 text-primary">Export Log</Button>
+                    <Button variant="outline" size="sm" onClick={exportLogs} disabled={logs.length === 0} className="border-primary/50 text-primary">Export Log</Button>
                   </div>
                 </div>
                 <KernelLogs logs={logs} />
-              </div>
-            )}
-
-            {activeTab === "ai" && (
-              <div className="h-[600px]">
-                <AITroubleshooter logsText={logsText} />
               </div>
             )}
 
@@ -548,115 +512,100 @@ export default function KernelcrafterDashboard() {
                   <CardTitle className="font-headline text-2xl flex items-center gap-2">
                     <Box className="h-6 w-6 text-secondary" /> AnyKernel3 Flashable Creator
                   </CardTitle>
-                  <CardDescription>Bundle your kernel into an AnyKernel3 flashable ZIP for recovery installation</CardDescription>
+                  <CardDescription>
+                    Combine a compiled kernel image with an AnyKernel3 template ZIP. Files are processed locally in your browser and are not uploaded.
+                  </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-8">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <div className="space-y-6">
-                      <div className="space-y-3">
-                        <Label>Zipping Template</Label>
-                        <div className="grid grid-cols-1 gap-2">
-                          <Button variant="default" className="justify-start h-auto p-4 border-2 border-primary">
-                            <div className="text-left">
-                              <div className="font-bold flex items-center gap-2"><Binary className="h-4 w-4" /> AnyKernel3 (v3.0.x)</div>
-                              <div className="text-xs opacity-70">Universal installer for generic recovery scripts</div>
-                            </div>
-                          </Button>
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <Label>ZIP Filename Format</Label>
-                        <Input type="text" placeholder={`Lineage-${deviceCodename}-Kernel-AnyKernel3.zip`} className="bg-muted/20" />
-                        <p className="text-[10px] text-muted-foreground italic">Template: AnyKernel3-Lineage-{deviceCodename}.zip</p>
-                      </div>
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-2">
-                          <Switch defaultChecked />
-                          <Label className="text-xs">Include DTB/DTBO blobs</Label>
-                        </div>
-                      </div>
+                <CardContent className="space-y-6">
+                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="anykernel-template">AnyKernel3 template ZIP</Label>
+                      <Input
+                        id="anykernel-template"
+                        type="file"
+                        accept=".zip,application/zip"
+                        onChange={(event) => setTemplateFile(event.target.files?.[0] ?? null)}
+                        disabled={isPackaging}
+                        className="bg-muted/20 file:mr-3 file:rounded file:border-0 file:bg-primary file:px-3 file:py-1 file:text-primary-foreground"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Must contain root-level anykernel.sh and META-INF/com/google/android/update-binary.
+                      </p>
+                      {templateFile && <p className="text-xs text-primary">{templateFile.name} ({(templateFile.size / 1024 / 1024).toFixed(1)} MiB)</p>}
                     </div>
-
-                    <div className="bg-muted/10 rounded-xl p-6 border border-border/50 flex flex-col items-center justify-center text-center">
-                      {buildProgress === 100 ? (
-                        <>
-                          <div className="w-16 h-16 rounded-full bg-primary/20 flex items-center justify-center mb-4 neon-glow">
-                            <CheckCircle2 className="h-8 w-8 text-primary" />
-                          </div>
-                          <h4 className="font-headline text-xl mb-2">Build Ready</h4>
-                          <p className="text-sm text-muted-foreground mb-6">Your compiled Image for {deviceCodename} is available for zipping.</p>
-                          <div className="flex flex-col gap-2 w-full">
-                            <Button onClick={createFlashableZip} className="w-full bg-secondary text-secondary-foreground hover:bg-secondary/90 purple-glow">
-                              <FileArchive className="h-4 w-4 mr-2" /> Generate AnyKernel3 ZIP
-                            </Button>
-                            <Button onClick={downloadKernel} variant="outline" className="w-full border-primary/50 text-primary hover:bg-primary/10">
-                              <FileDown className="h-4 w-4 mr-2" /> Download Raw Image
-                            </Button>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="w-16 h-16 rounded-full bg-muted/20 flex items-center justify-center mb-4">
-                            <Box className="h-8 w-8 opacity-20" />
-                          </div>
-                          <h4 className="font-headline text-xl mb-2">Build Required</h4>
-                          <p className="text-sm text-muted-foreground">Complete a kernel compilation before generating a flashable package.</p>
-                        </>
-                      )}
+                    <div className="space-y-2">
+                      <Label htmlFor="kernel-image">Compiled kernel image</Label>
+                      <Input
+                        id="kernel-image"
+                        type="file"
+                        accept=".img,.bin,.gz,.lz4,.dtb,.dtbo,.elf,application/octet-stream"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0] ?? null;
+                          setKernelFile(file);
+                          if (file) {
+                            setKernelFilename(file.name.split(/[\\/]/).pop()?.replace(/[^A-Za-z0-9._+-]/g, "-") || "Image");
+                          }
+                        }}
+                        disabled={isPackaging}
+                        className="bg-muted/20 file:mr-3 file:rounded file:border-0 file:bg-primary file:px-3 file:py-1 file:text-primary-foreground"
+                      />
+                      {kernelFile && <p className="text-xs text-primary">{kernelFile.name} ({(kernelFile.size / 1024 / 1024).toFixed(1)} MiB)</p>}
                     </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="kernel-archive-name">Kernel filename expected by the template</Label>
+                      <Input
+                        id="kernel-archive-name"
+                        value={kernelFilename}
+                        onChange={(event) => setKernelFilename(event.target.value)}
+                        placeholder="Image.lz4-dtb"
+                        disabled={isPackaging}
+                        className="bg-muted/20"
+                      />
+                      <p className="text-xs text-muted-foreground">The file is placed at the ZIP root. It must match the name used by the template&apos;s installer script.</p>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="package-filename">Output ZIP filename</Label>
+                      <Input
+                        id="package-filename"
+                        value={packageFilename}
+                        onChange={(event) => setPackageFilename(event.target.value)}
+                        placeholder={`AnyKernel3-${deviceCodename}.zip`}
+                        disabled={isPackaging}
+                        className="bg-muted/20"
+                      />
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-yellow-500/30 bg-yellow-500/5 p-4 text-sm text-yellow-100">
+                    Packaging does not compile, patch, or download firmware. Creating a ZIP does not verify that its installer supports your device, Android release, kernel, or recovery. Check the template&apos;s device checks and kernel filename before flashing; keep a recovery/backup available.
+                  </div>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <Button
+                      onClick={createFlashableZip}
+                      disabled={!templateFile || !kernelFile || !kernelFilename.trim() || !packageFilename.trim() || isPackaging}
+                      className="bg-secondary text-secondary-foreground hover:bg-secondary/90 purple-glow"
+                    >
+                      <FileArchive className="mr-2 h-4 w-4" />
+                      {isPackaging ? "Creating ZIP..." : "Create AnyKernel3 ZIP"}
+                    </Button>
+                    <span className="text-xs text-muted-foreground">Maximum ZIP: 256 MiB compressed / 512 MiB uncompressed. Maximum kernel image: 128 MiB.</span>
                   </div>
                 </CardContent>
               </Card>
             )}
 
             {activeTab === "compilation" && (
-              <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-                <div className="lg:col-span-1 space-y-6">
-                  <Card className="border-border/50">
-                    <CardHeader>
-                      <CardTitle className="text-sm font-headline uppercase tracking-widest text-muted-foreground">Network & Optimization</CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <div className="flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2">
-                          <Activity className="h-4 w-4 text-blue-400" />
-                          <span>TCP BBR v3</span>
-                        </div>
-                        <Switch checked={bbr} onCheckedChange={setBbr} />
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span>LTO (Optimization)</span>
-                        <Switch defaultChecked />
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span>Thin-LTO</span>
-                        <Switch defaultChecked />
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span>CFI Security</span>
-                        <Switch />
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-                
-                <div className="lg:col-span-3 space-y-6">
-                   <Card className="border-border/50 bg-[#0c120d]">
-                    <CardHeader className="flex flex-row items-center justify-between pb-2 border-b border-border/10">
-                      <div className="flex items-center gap-2">
-                        <div className={`h-2 w-2 rounded-full ${isBuilding ? "bg-secondary animate-pulse" : buildProgress === 100 ? "bg-primary" : "bg-muted"}`} />
-                        <CardTitle className={`font-headline ${isBuilding ? "text-secondary" : buildProgress === 100 ? "text-primary" : "text-muted-foreground"}`}>
-                          {isBuilding ? "Live Compilation" : buildProgress === 100 ? "Compilation Complete" : "Waiting to Compile"}
-                        </CardTitle>
-                      </div>
-                      <div className="text-xs font-code text-muted-foreground">Jobs: -j$(nproc)</div>
-                    </CardHeader>
-                    <CardContent className="pt-6">
-                      <KernelLogs logs={logs} />
-                    </CardContent>
-                   </Card>
-                </div>
-              </div>
+              <Card className="border-border/50">
+                <CardHeader>
+                  <CardTitle className="font-headline text-2xl">External kernel build</CardTitle>
+                  <CardDescription>Compilation must happen in a compatible Linux build environment for your exact device and kernel source.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4 text-sm text-muted-foreground">
+                  <p>This mobile app does not download kernel repositories, provision a compiler, apply patches, or run shell commands. Use the device maintainer&apos;s documented build instructions and verify the resulting image before packaging.</p>
+                  <Button onClick={() => setActiveTab("flashable")} className="bg-primary text-primary-foreground">
+                    <FileArchive className="mr-2 h-4 w-4" /> Package a compiled image
+                  </Button>
+                </CardContent>
+              </Card>
             )}
 
           </div>

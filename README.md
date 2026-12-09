@@ -1,25 +1,34 @@
 # KernelForge
 
-KernelForge is a mobile application built with Next.js and Capacitor, designed to streamline and automate Android custom kernel development and packaging directly from your device.
+KernelForge is a Next.js and Capacitor Android app for packaging an already-built kernel image with an AnyKernel3 template.
 
-## Overview
-This application serves as a comprehensive dashboard and toolkit for Android modders and kernel developers. Instead of relying heavily on manual terminal compilation, KernelForge allows you to visually orchestrate:
-- **Automated Kernel Patching**: Easily configure customized kernel builds for modern Android devices. Integrate critical root and filesystem hiding frameworks like KernelSU, SUSFS, and NoMount seamlessly into your kernel source.
-- **AnyKernel3 Packaging**: Avoid manually copying `Image.lz4` files around. The system helps you output completed, flashable AnyKernel3 ZIPs that are immediately ready for custom recovery installation.
-- **AI-Powered Log Analysis**: An integrated AI troubleshooter module that can quickly scan messy log outputs for KMI/GKI compatibility issues, failed patch hooks, and missing dependencies, saving hours of debugging time.
+## What it does
+- **AnyKernel3 ZIP packaging**: Select a template ZIP and compiled kernel image. The app checks for the AnyKernel3 installer files, replaces/adds the selected root-level kernel image, and preserves the other template files. It generates a real ZIP locally, then opens Android's share sheet or downloads it in a browser.
+- **Project configuration**: Record device, kernel source, toolchain, and patch preferences and export them as JSON.
+- **Activity log**: Review and export packaging events and validation errors.
+
+The app does **not** download firmware or source repositories, compile kernels, or apply KernelSU/SUSFS/NoMount patches. These require a compatible external build environment and device-specific instructions. A successfully-created ZIP is not proof that its installer is compatible with a particular device, Android release, kernel, or recovery. Verify the template's device checks and kernel filename before flashing.
+
+The packager accepts template ZIPs up to 256 MiB (512 MiB total uncompressed) and kernel images up to 128 MiB. The template must contain `anykernel.sh` at its root and `META-INF/com/google/android/update-binary`.
 
 ## Mobile Native Architecture
-KernelForge is a locally installable Android app (ARM64). It leverages a Capacitor wrapper around a statically exported Next.js frontend to give you full standalone functionality directly on your phone.
-- Web Framework: **Next.js 15**
-- Native Bridge: **Capacitor 6**
+KernelForge is a locally installable Android app (ARM64). It uses a statically exported Next.js interface inside a Capacitor Android shell. Gradle builds the APK; Capacitor's filesystem and share plugins hand the locally-created ZIP to Android's share sheet. A Kotlin rewrite is unnecessary for this file-packaging workflow.
+- Web Framework: **Next.js 16**
+- Native Bridge: **Capacitor 6**, including the filesystem and share plugins for generated APK-side ZIP files.
 
 ## Local Development
 - `npm run dev` to start a browser-based development layout.
 
+## Build the Android App
+Requires a JDK and Android SDK. The repository uses Capacitor's Android project and Gradle wrapper rather than a separate Kotlin UI:
+```sh
+npm ci
+npm run build
+npx cap add android  # only the first time
+npx cap sync android
+cd android
+./gradlew assembleDebug
+```
+
 ## Automated APK Builds & Releases
-This repository is configured with a complete GitHub Actions CI/CD pipeline. 
-Whenever a new version tag (e.g., `v1.0.0`) is pushed to this repository, GitHub Actions will:
-1. Compile the Next.js static payload.
-2. Inject it into the Android Capacitor wrapper.
-3. Automatically build, align, and sign the `arm64-v8a` APK.
-4. Publish the finished APK right to the "Releases" page for easy downloading and sideloading.
+The GitHub Actions workflow builds and signs an `arm64-v8a` APK on pushes to `main`/`master`, `v*` tags, and manual runs. Tag builds also publish the APK as a GitHub Release.

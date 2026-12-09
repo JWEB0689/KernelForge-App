@@ -1,14 +1,13 @@
-import { LayoutDashboard, Cpu, ShieldCheck, Terminal, Bot, Settings, FolderCode, PackageSearch } from 'lucide-react';
-import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
+import { LayoutDashboard, Cpu, ShieldCheck, Terminal, FolderCode, PackageSearch } from 'lucide-react';
+import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 
 const navItems = [
   { title: "Dashboard", icon: LayoutDashboard, id: "dashboard" },
   { title: "Project Setup", icon: FolderCode, id: "setup" },
-  { title: "Kernel Patching", icon: ShieldCheck, id: "patching" },
-  { title: "Compilation", icon: Cpu, id: "compilation" },
-  { title: "Log Viewer", icon: Terminal, id: "logs" },
-  { title: "Flashable Creator", icon: PackageSearch, id: "flashable" },
-  { title: "AI Assistant", icon: Bot, id: "ai" },
+  { title: "Patch Settings", icon: ShieldCheck, id: "patching" },
+  { title: "External Build Info", icon: Cpu, id: "compilation" },
+  { title: "Activity Log", icon: Terminal, id: "logs" },
+  { title: "Package Creator", icon: PackageSearch, id: "flashable" },
 ];
 
 interface SidebarNavProps {
@@ -56,12 +55,6 @@ export function SidebarNav({ activeTab, onTabChange }: SidebarNavProps) {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="p-4 border-t border-sidebar-border">
-        <SidebarMenuButton className="py-6 text-muted-foreground hover:text-foreground">
-          <Settings className="h-5 w-5 mr-3" />
-          <span className="font-headline font-medium">Global Settings</span>
-        </SidebarMenuButton>
-      </SidebarFooter>
     </Sidebar>
   );
 }

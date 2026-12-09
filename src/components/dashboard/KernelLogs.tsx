@@ -30,14 +30,14 @@ export function KernelLogs({ logs }: KernelLogsProps) {
           <div className="w-3 h-3 rounded-full bg-green-500/50" />
         </div>
         <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-headline">
-          Build Output Terminal
+          Activity Log
         </span>
       </div>
       <ScrollArea className="h-[400px] w-full p-4 code-scrollbar">
         <div className="space-y-1">
           {logs.length === 0 && (
             <div className="text-muted-foreground/40 animate-pulse italic">
-              Waiting for compilation to start...
+              No packaging activity yet.
             </div>
           )}
           {logs.map((log) => (

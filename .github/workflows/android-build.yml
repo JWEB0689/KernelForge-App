@@ -3,6 +3,7 @@ name: Build ARM64 APK
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: write
@@ -33,15 +34,13 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools'
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
       - name: Install dependencies
         run: npm ci
 
       - name: Build Next.js static export
         run: npm run build
-        env:
-          NEXT_PUBLIC_GEMINI_API_KEY: ${{ secrets.NEXT_PUBLIC_GEMINI_API_KEY }}
 
       - name: Add Capacitor Android
         run: |
