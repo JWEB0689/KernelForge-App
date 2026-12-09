@@ -67,9 +67,7 @@ export async function createAnyKernelPackage(
       throw new Error(`The template contains an unsafe archive path: ${entry.unsafeOriginalName}`);
     }
     if (!entry.dir) {
-      const size = (
-        entry as JSZip.JSZipObject & { _data?: { uncompressedSize?: number } }
-      )._data?.uncompressedSize;
+      const size = entry.uncompressedSize;
       if (size === undefined || size > MAX_UNCOMPRESSED_TEMPLATE_SIZE) {
         throw new Error("The template contains a file that is too large to process safely.");
       }
