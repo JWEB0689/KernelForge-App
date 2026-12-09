@@ -179,6 +179,7 @@ export default function KernelcrafterDashboard() {
       gkiVersion,
       kmiVersion,
       compiler,
+      projectPath,
       kernelSu,
       ksuVariant,
       susfs,

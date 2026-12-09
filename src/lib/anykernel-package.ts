@@ -145,10 +145,31 @@ export async function createAnyKernelPackage(
     throw new Error("This ZIP is missing META-INF/com/google/android/update-binary.");
   }
 
+  const conflictingKernelImages = entries
+    .filter((entry) =>
+      !entry.dir &&
+      !entry.name.includes("/") &&
+      /^(?:Image(?:[-.]|$)|zImage(?:[-.]|$)|kernel$)/i.test(entry.name) &&
+      entry.name !== kernelFilename
+    )
+    .map((entry) => entry.name);
+  if (conflictingKernelImages.length > 0) {
+    throw new Error(
+      `Remove conflicting kernel images from the template before packaging: ${conflictingKernelImages.join(", ")}. Keep only the image named ${kernelFilename}.`
+    );
+  }
+
   const otherKernelImages = entries
     .filter((entry) => !entry.dir && !entry.name.includes("/") && KERNEL_IMAGE_NAME.test(entry.name))
     .map((entry) => entry.name)
     .filter((name) => name !== kernelFilename);
+
+  if (entries.some((entry) =>
+    entry.name.startsWith(`${kernelFilename}/`) ||
+    (entry.dir && entry.name === kernelFilename)
+  )) {
+    throw new Error("The kernel filename conflicts with a directory in the template.");
+  }
 
   const output = new JSZip();
   let totalUncompressedSize = 0;
