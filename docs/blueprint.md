@@ -1,13 +1,11 @@
 # **App Name**: Lineage Kernelcrafter
 
-## Core Features:
+## Current Capabilities:
 
-- Project Setup: Select target device (SM8550) and LineageOS version (23.2), and manage kernel source paths.
-- Kernel Patching: Automated application of 'susfs4ksu' and 'KernelSU' patches to the kernel source.
-- Kernel Compilation: Initiate the kernel build process with user-selected configurations and flags.
-- Flashable Package Creator: Generate a flashable ZIP or image package suitable for device flashing.
-- Build Log Viewer: Display real-time compilation output and error messages during the build process.
-- AI Build Troubleshooting Assistant: A generative AI tool that analyzes build logs to identify common errors and suggests potential solutions or next steps.
+- Project Setup: Record target device, kernel source, toolchain, and patch preferences; export these settings as JSON.
+- AnyKernel3 Package Creator: Locally combine a user-supplied compiled kernel image with a user-supplied AnyKernel3 template ZIP after checking for required installer files.
+- Activity Log: Display and export package creation events and validation errors.
+Kernel source fetching, firmware downloads, patch application, and compilation are not implemented. Kernel package compatibility remains device-, kernel-, Android-, and recovery-specific and must be verified before flashing.
 
 ## Style Guidelines:
 

@@ -4,7 +4,6 @@ const config: CapacitorConfig = {
   appId: 'com.kcrafter.app',
   appName: 'Lineage Kernelcrafter',
   webDir: 'out',
-  bundledWebRuntime: false,
   server: {
     androidScheme: 'https'
   }
