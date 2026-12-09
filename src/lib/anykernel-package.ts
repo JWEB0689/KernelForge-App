@@ -1,8 +1,10 @@
 import JSZip from "jszip";
+import ZipEntries from "jszip/lib/zipEntries";
 
 const MAX_TEMPLATE_SIZE = 256 * 1024 * 1024;
 const MAX_KERNEL_SIZE = 128 * 1024 * 1024;
 const MAX_UNCOMPRESSED_TEMPLATE_SIZE = 512 * 1024 * 1024;
+const TEMPLATE_SIZE_ERROR = "The uncompressed template is larger than the 512 MiB processing limit.";
 const ANYKERNEL_SCRIPT = "anykernel.sh";
 const UPDATE_BINARY = "META-INF/com/google/android/update-binary";
 const KERNEL_IMAGE_NAME = /^(?:Image(?:[-.]|$)|zImage$|kernel$|dtb(?:o)?\.img$)/i;
@@ -34,6 +36,73 @@ function validateKernelFilename(filename: string) {
   }
 }
 
+function normalizeDarwinZipHosts(bytes: Uint8Array) {
+  // Reuse JSZip's central directory locator, including ZIP64 and prepended data.
+  const decoder = new TextDecoder();
+  const archive = new ZipEntries({ decodeFileName: (name) => decoder.decode(name) });
+  archive.prepareReader(bytes);
+  archive.readEndOfCentral();
+  const { reader } = archive;
+  reader.setIndex(archive.centralDirOffset);
+  while (reader.readAndCheckSignature("PK\x01\x02")) {
+    const hostOffset = reader.zero + reader.index + 1; // High byte of "version made by".
+    reader.skip(24);
+    const nameLength = reader.readInt(2);
+    const extraLength = reader.readInt(2);
+    const commentLength = reader.readInt(2);
+    reader.skip(12 + nameLength + extraLength + commentLength);
+    // JSZip reads the full upper 16 mode bits for Unix (3), but not Darwin (19).
+    if (bytes[hostOffset] === 19) bytes[hostOffset] = 3;
+  }
+}
+
+function readTemplateEntry(
+  entry: JSZip.JSZipObject,
+  remaining: number,
+  keepContent: boolean
+) {
+  // JSZip exposes internalStream at runtime but does not declare it on JSZipObject.
+  const stream = (entry as JSZip.JSZipObject & {
+    internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array>;
+  }).internalStream("uint8array");
+
+  return new Promise<{ size: number; content: Uint8Array }>((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    let overLimit = false;
+    stream
+      .on("data", (chunk) => {
+        // A running inflate call may still emit chunks after pause.
+        if (overLimit) return;
+        if (chunk.byteLength > remaining - size) {
+          overLimit = true;
+          stream.pause();
+          chunks.length = 0;
+          reject(new Error(TEMPLATE_SIZE_ERROR));
+          return;
+        }
+        size += chunk.byteLength;
+        if (keepContent) chunks.push(chunk);
+      })
+      .on("error", reject)
+      .on("end", () => {
+        if (overLimit) return;
+        try {
+          const content = new Uint8Array(keepContent ? size : 0);
+          let offset = 0;
+          for (const chunk of chunks) {
+            content.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          resolve({ size, content });
+        } catch (error) {
+          reject(error);
+        }
+      })
+      .resume();
+  });
+}
+
 export async function createAnyKernelPackage(
   templateFile: File,
   kernelFile: File,
@@ -49,13 +118,14 @@ export async function createAnyKernelPackage(
 
   let template: JSZip;
   try {
-    template = await JSZip.loadAsync(templateFile);
+    const bytes = new Uint8Array(await templateFile.arrayBuffer());
+    normalizeDarwinZipHosts(bytes);
+    template = await JSZip.loadAsync(bytes);
   } catch {
     throw new Error("Could not read the template. Select a valid, unencrypted ZIP file.");
   }
 
   const entries = Object.values(template.files);
-  let totalUncompressedSize = 0;
   for (const entry of entries) {
     if (!isSafeArchivePath(entry.name)) {
       throw new Error(`The template contains an unsafe archive path: ${entry.name}`);
@@ -65,16 +135,6 @@ export async function createAnyKernelPackage(
       entry.unsafeOriginalName !== entry.name
     ) {
       throw new Error(`The template contains an unsafe archive path: ${entry.unsafeOriginalName}`);
-    }
-    if (!entry.dir) {
-      const size = entry.uncompressedSize;
-      if (size === undefined || size > MAX_UNCOMPRESSED_TEMPLATE_SIZE) {
-        throw new Error("The template contains a file that is too large to process safely.");
-      }
-      totalUncompressedSize += size;
-      if (totalUncompressedSize > MAX_UNCOMPRESSED_TEMPLATE_SIZE) {
-        throw new Error("The uncompressed template is larger than the 512 MiB processing limit.");
-      }
     }
   }
 
@@ -91,8 +151,9 @@ export async function createAnyKernelPackage(
     .filter((name) => name !== kernelFilename);
 
   const output = new JSZip();
+  let totalUncompressedSize = 0;
   for (const entry of entries) {
-    if (entry.name === kernelFilename) continue;
+    const replaceEntry = entry.name === kernelFilename;
 
     if (entry.dir) {
       output.file(entry.name, null, {
@@ -104,7 +165,15 @@ export async function createAnyKernelPackage(
       continue;
     }
 
-    output.file(entry.name, entry.async("uint8array"), {
+    const { size, content } = await readTemplateEntry(
+      entry,
+      MAX_UNCOMPRESSED_TEMPLATE_SIZE - totalUncompressedSize,
+      !replaceEntry
+    );
+    totalUncompressedSize += size;
+    if (replaceEntry) continue;
+
+    output.file(entry.name, content, {
       date: entry.date,
       unixPermissions: entry.unixPermissions,
       dosPermissions: entry.dosPermissions,
