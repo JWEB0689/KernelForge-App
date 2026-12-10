@@ -1,0 +1,68 @@
+name: Auto PR
+
+on:
+  issues:
+    types: [opened, labeled]
+  workflow_run:
+    # GitHub Actions does not support wildcards here; list the exact workflow names to watch.
+    workflows: ["Build ARM64 APK", "Autonomous AI Auto-Fixer", "CodeQL Advanced", "Scheduled Failure Auto-Fixer", "Copilot", "GitHub Advanced Security", "Copilot cloud agent", "Dependabot Updates"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Issue number to fix (leave blank if fixing a workflow run)"
+        required: false
+        type: string
+      workflow_run_id:
+        description: "Failed workflow run ID to fix (leave blank if fixing an issue)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: read
+  actions: read
+
+concurrency:
+  group: auto-pr-${{ github.event.issue.number || github.event.workflow_run.id || github.event.inputs.issue_number || github.event.inputs.workflow_run_id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  create-pr:
+    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'issues' && (
+        (github.event.action == 'labeled' && github.event.label.name == 'auto-pr') ||
+        (github.event.action == 'opened' && contains(github.event.issue.labels.*.name, 'auto-pr'))
+      )) ||
+      (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'failure' &&
+        github.event.workflow_run.name != 'Auto PR' &&
+        !startsWith(github.event.workflow_run.head_branch, 'auto-pr/')) ||
+      github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate fix and open pull request
+        env:
+          GH_TOKEN: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          ALLOW_WORKFLOW_EDITS: ${{ secrets.AUTO_PR_TOKEN != '' && 'true' || 'false' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_BASE_URL: ${{ vars.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          AUTO_PR_DRAFT: ${{ vars.AUTO_PR_DRAFT || 'true' }}
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || github.event.inputs.issue_number }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id || github.event.inputs.workflow_run_id }}
+        run: python3 scripts/auto_pr.py
