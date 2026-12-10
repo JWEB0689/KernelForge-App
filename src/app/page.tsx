@@ -48,7 +48,9 @@ export default function KernelForgeDashboard() {
 
   useEffect(() => {
     setToken(localStorage.getItem(TOKEN_KEY) ?? "");
-    fetchProfiles().then(({ profiles: p, live }) => { setProfiles(p); setCatalogLive(live); });
+    fetchProfiles()
+      .then(({ profiles: p, live }) => { setProfiles(p); setCatalogLive(live); })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
 
   const refreshRun = useCallback(async () => {
@@ -64,11 +66,21 @@ export default function KernelForgeDashboard() {
     }
   }, [token]);
 
-  useEffect(() => { refreshRun(); }, [refreshRun]);
+  const refreshRunRef = useRef(refreshRun);
+  useEffect(() => {
+    refreshRunRef.current = refreshRun;
+  });
+
+  useEffect(() => {
+    refreshRun();
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, [refreshRun]);
 
   const startPolling = () => {
     if (pollRef.current) clearInterval(pollRef.current);
-    pollRef.current = setInterval(refreshRun, 15000);
+    pollRef.current = setInterval(() => refreshRunRef.current(), 15000);
   };
 
   const startBuild = async () => {
@@ -77,7 +89,7 @@ export default function KernelForgeDashboard() {
     setError(null);
     if (!token) {
       // No token: hand off to GitHub with exact inputs to enter.
-      window.open(WORKFLOW_URL, "_blank");
+      window.open(WORKFLOW_URL, "_blank", "noopener,noreferrer");
       toast({ title: "Opened GitHub workflow", description: "Click Run workflow and enter the inputs shown in this app, then watch the real run here." });
       startPolling();
       return;
@@ -86,7 +98,7 @@ export default function KernelForgeDashboard() {
     try {
       await dispatchBuild(cfg, token);
       toast({ title: "Build dispatched", description: "Real GitHub Actions run started. Polling its status…" });
-      setTimeout(refreshRun, 5000);
+      setTimeout(() => refreshRunRef.current(), 5000);
       startPolling();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
