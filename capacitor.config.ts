@@ -2,9 +2,8 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.kcrafter.app',
-  appName: 'Lineage Kernelcrafter',
+  appName: 'KernelForge',
   webDir: 'out',
-  bundledWebRuntime: false,
   server: {
     androidScheme: 'https'
   }

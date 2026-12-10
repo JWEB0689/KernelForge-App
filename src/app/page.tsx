@@ -1,6 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
+// KernelForge: real per-device Motorola kernel builds via GitHub Actions.
+// No simulated progress, no placeholder downloads. Status/logs/artifacts
+// are the real workflow run's.
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
@@ -8,190 +11,100 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { KernelLogs } from "@/components/dashboard/KernelLogs";
-import { AITroubleshooter } from "@/components/dashboard/AITroubleshooter";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Cpu,
-  Settings2,
-  Terminal,
-  Play,
-  RefreshCcw,
-  Save,
-  ShieldAlert,
-  Zap,
-  CheckCircle2,
-  FolderOpen,
-  Box,
-  Binary,
-  FileDown,
-  Activity,
-  Globe,
-  GitBranch,
-  Smartphone,
-  ShieldCheck,
-  Layers,
-  FileArchive,
-  EyeOff
+  Artifact, BuildConfig, CUSTOM_ONLY, DeviceProfile, LINKS, LOCAL_PROFILES,
+  WORKFLOW_URL, dispatchBuild, downloadArtifact, fetchProfiles, latestRun,
+  runArtifacts, validateConfig, workflowInputs, WorkflowRun,
+} from "@/lib/kernelforge";
+import {
+  Cpu, Play, RefreshCcw, ShieldAlert, CheckCircle2, FileDown, ExternalLink,
+  Smartphone, Link2, KeyRound, TriangleAlert, Copy, Trash2,
 } from "lucide-react";
 
-interface LogEntry {
-  id: string;
-  timestamp: string;
-  level: "info" | "error" | "warning" | "success";
-  message: string;
-}
+const TOKEN_KEY = "kernelforge.github_token";
 
-export default function KernelcrafterDashboard() {
+export default function KernelForgeDashboard() {
   const [activeTab, setActiveTab] = useState("dashboard");
-  const [isBuilding, setIsBuilding] = useState(false);
-  const [buildProgress, setBuildProgress] = useState(0);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [profiles, setProfiles] = useState<DeviceProfile[]>(LOCAL_PROFILES);
+  const [catalogLive, setCatalogLive] = useState(false);
+  const [cfg, setCfg] = useState<BuildConfig>({
+    device: "rtwo", customCodename: "", kernelRepo: "", kernelBranch: "",
+    defconfig: "", configFragments: "", susfsBranch: "",
+    ksuVariant: "official", susfs: true, nomount: false, bbr: true,
+  });
+  const [token, setToken] = useState("");
+  const [run, setRun] = useState<WorkflowRun | null>(null);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const { toast } = useToast();
-  
-  // Setup States
-  const [kernelUrl, setKernelUrl] = useState("https://github.com/LineageOS/android_kernel_qcom_msm-5.15");
-  const [kernelBranch, setKernelBranch] = useState("lineage-21");
-  const [deviceCodename, setDeviceCodename] = useState("kalama");
-  const [deviceModel, setDeviceModel] = useState("SM8550");
-  const [gkiVersion, setGkiVersion] = useState("android13-5.15");
-  const [kmiVersion, setKmiVersion] = useState("v5.15-android13");
-  
-  // Patching States
-  const [kernelSu, setKernelSu] = useState(true);
-  const [ksuVariant, setKsuVariant] = useState("official"); // official, next, gki
-  const [susfs, setSusfs] = useState(true);
-  const [susfsBranch, setSusfsBranch] = useState("v1.5.x");
-  const [noMount, setNoMount] = useState(true);
-  
-  // Compilation States
-  const [bbr, setBbr] = useState(true);
-  const [compiler, setCompiler] = useState("Clang 17.0.4");
-  const [projectPath, setProjectPath] = useState("~/android/lineage/kernel/msm-5.15");
-  
-  const addLog = (message: string, level: "info" | "error" | "warning" | "success" = "info") => {
-    setLogs(prev => [...prev, {
-      id: Math.random().toString(36),
-      timestamp: new Date().toLocaleTimeString(),
-      level,
-      message
-    }]);
-  };
 
-  const startBuild = () => {
-    setIsBuilding(true);
-    setBuildProgress(0);
-    setLogs([]);
-    addLog(`Initializing build environment for ${deviceModel} (${deviceCodename})...`, "info");
-    addLog(`Targeting GKI: ${gkiVersion} | KMI: ${kmiVersion}`, "info");
-    addLog(`Fetching source from: ${kernelUrl} [${kernelBranch}]`, "info");
-    
-    if (kernelSu) {
-      const variantName = ksuVariant === "next" ? "KernelSU-Next" : "Official KernelSU";
-      addLog(`Applying ${variantName} patches for ${kmiVersion}...`, "success");
-    }
-    
-    if (susfs) {
-      addLog(`Integrating SUSFS from branch: ${susfsBranch}...`, "success");
-    }
-
-    if (noMount) {
-      addLog("Applying NoMount patches by maxsteeel for filesystem hiding...", "success");
-    }
-    
-    if (bbr) addLog("Enabling TCP BBR v3 Congestion Control...", "success");
-    
-    addLog(`Configuring kernel: ${deviceCodename}_defconfig`, "info");
-    addLog("Starting compilation with " + compiler + "...", "info");
-  };
-
-  const downloadKernel = () => {
-    if (buildProgress < 100) return;
-    
-    addLog("Preparing kernel image for download...", "info");
-    
-    const dummyContent = `LineageOS Kernel Image for ${deviceModel} (${deviceCodename})\nGKI: ${gkiVersion}\nKMI: ${kmiVersion}\nPatches: ${kernelSu ? ksuVariant : 'None'}, ${susfs ? 'SUSFS' : ''}, ${noMount ? 'NoMount' : ''}\nOptimizations: ${bbr ? 'BBRv3' : 'Standard'}`;
-    const blob = new Blob([dummyContent], { type: "application/octet-stream" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `Image-${deviceCodename}.lz4-dtb`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    
-    // Slight delay before revoking to ensure download starts
-    setTimeout(() => URL.revokeObjectURL(url), 100);
-    
-    toast({
-      title: "Download Started",
-      description: `Kernel image (Image-${deviceCodename}.lz4-dtb) is being downloaded.`,
-    });
-    
-    addLog("Kernel image download initiated.", "success");
-  };
-
-  const createFlashableZip = () => {
-    if (buildProgress < 100) return;
-    
-    addLog("Packaging kernel with AnyKernel3 template...", "info");
-    
-    // Simulate ZIP creation
-    const dummyZipContent = `AnyKernel3 ZIP Package for ${deviceModel}\nDevice: ${deviceCodename}\nKernel Image: Image-${deviceCodename}.lz4-dtb\nCreated with K-CRAFTER\nIncluded Patches: KSU-${ksuVariant}, SUSFS, NoMount`;
-    const blob = new Blob([dummyZipContent], { type: "application/zip" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `AnyKernel3-Lineage-${deviceCodename}.zip`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    
-    // Slight delay before revoking to ensure download starts
-    setTimeout(() => URL.revokeObjectURL(url), 100);
-    
-    addLog("Generating AnyKernel3 zip: AnyKernel3-Lineage-" + deviceCodename + ".zip", "success");
-    toast({
-      title: "Flashable ZIP Ready",
-      description: "AnyKernel3 package has been generated and downloaded successfully.",
-    });
-  };
+  const profile = profiles.find((p) => p.codename === cfg.device);
+  const set = (patch: Partial<BuildConfig>) => setCfg((c) => ({ ...c, ...patch }));
 
   useEffect(() => {
-    if (isBuilding && buildProgress < 100) {
-      const timer = setTimeout(() => {
-        const nextProgress = buildProgress + Math.floor(Math.random() * 5) + 1;
-        setBuildProgress(Math.min(nextProgress, 100));
-        
-        if (nextProgress % 10 === 0) {
-          addLog(`Compiling: [${nextProgress}%] drivers/soc/qcom/...`, "info");
-        }
-        if (nextProgress === 25 && bbr) {
-          addLog("Compiling net/ipv4/tcp_bbr.c", "info");
-        }
-        if (nextProgress === 40 && noMount) {
-          addLog("Patching fs/namespace.c with NoMount hooks", "info");
-        }
-        if (nextProgress === 100) {
-          setIsBuilding(false);
-          addLog("Build completed successfully!", "success");
-          addLog(`Kernel Image: out/arch/arm64/boot/Image-${deviceCodename}.lz4-dtb`, "success");
-          addLog("Ready for packaging.", "info");
-          toast({
-            title: "Build Successful",
-            description: "Your kernel image is ready for download.",
-          });
-        }
-      }, 500);
-      return () => clearTimeout(timer);
-    }
-  }, [isBuilding, buildProgress, toast, bbr, deviceCodename, noMount]);
+    setToken(localStorage.getItem(TOKEN_KEY) ?? "");
+    fetchProfiles().then(({ profiles: p, live }) => { setProfiles(p); setCatalogLive(live); });
+  }, []);
 
-  const logsText = logs.map(l => `[${l.timestamp}] ${l.message}`).join("\n");
+  const refreshRun = useCallback(async () => {
+    try {
+      const r = await latestRun(token || undefined);
+      setRun(r);
+      if (r && r.status === "completed") {
+        setArtifacts(await runArtifacts(r.id, token || undefined));
+        if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [token]);
+
+  useEffect(() => { refreshRun(); }, [refreshRun]);
+
+  const startPolling = () => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    pollRef.current = setInterval(refreshRun, 15000);
+  };
+
+  const startBuild = async () => {
+    const invalid = validateConfig(cfg, profiles);
+    if (invalid) { setError(invalid); return; }
+    setError(null);
+    if (!token) {
+      // No token: hand off to GitHub with exact inputs to enter.
+      window.open(WORKFLOW_URL, "_blank");
+      toast({ title: "Opened GitHub workflow", description: "Click Run workflow and enter the inputs shown in this app, then watch the real run here." });
+      startPolling();
+      return;
+    }
+    setBusy(true);
+    try {
+      await dispatchBuild(cfg, token);
+      toast({ title: "Build dispatched", description: "Real GitHub Actions run started. Polling its status…" });
+      setTimeout(refreshRun, 5000);
+      startPolling();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  };
+
+  const saveToken = (value: string) => {
+    setToken(value);
+    if (value) localStorage.setItem(TOKEN_KEY, value);
+    else localStorage.removeItem(TOKEN_KEY);
+  };
+
+  const inputsText = Object.entries(workflowInputs(cfg))
+    .map(([k, v]) => `${k} = ${v === "" ? "(blank)" : v}`).join("\n");
+
+  const runBadge = !run ? "No runs yet"
+    : run.status !== "completed" ? `Run ${run.status.replace("_", " ")}…`
+    : `Run ${run.conclusion}`;
 
   return (
     <SidebarProvider>
@@ -202,463 +115,261 @@ export default function KernelcrafterDashboard() {
             <SidebarTrigger />
             <div className="h-4 w-px bg-border/50 mx-2 hidden md:block" />
             <div className="flex items-center gap-2">
-              <Badge variant="outline" className="border-primary/30 bg-primary/5 text-primary uppercase">{deviceCodename}</Badge>
-              <Badge variant="outline" className="border-secondary/30 bg-secondary/5 text-secondary">{deviceModel}</Badge>
+              <Badge variant="outline" className="border-primary/30 bg-primary/5 text-primary uppercase">
+                {cfg.device === "custom" ? cfg.customCodename || "custom" : cfg.device}
+              </Badge>
+              <Badge variant="outline" className="border-secondary/30 bg-secondary/5 text-secondary">
+                {profile ? `${profile.kernel_version} · ${profile.kmi}` : "custom profile"}
+              </Badge>
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <div className="hidden md:flex flex-col items-end mr-4">
-              <span className="text-[10px] text-muted-foreground uppercase tracking-widest font-headline">Status</span>
-              <span className={`text-xs font-bold ${isBuilding ? "text-secondary animate-pulse" : "text-primary"}`}>
-                {isBuilding ? "System Building..." : buildProgress === 100 ? "Build Finished" : "Ready to Build"}
-              </span>
-            </div>
-            {buildProgress === 100 && (activeTab === "flashable" ? (
-               <Button size="sm" onClick={createFlashableZip} className="h-9 bg-secondary text-secondary-foreground hover:bg-secondary/90 purple-glow">
-                <FileArchive className="h-4 w-4 mr-2" /> Generate ZIP
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" onClick={downloadKernel} className="h-9 border-primary/50 text-primary hover:bg-primary/10 neon-glow">
-                <FileDown className="h-4 w-4 mr-2" /> Download Image
-              </Button>
-            ))}
-            <Button size="sm" variant="outline" className="h-9 border-border hover:bg-muted/30">
-              <RefreshCcw className="h-4 w-4 mr-2" /> Sync Source
+            <span className="text-xs font-bold text-primary">{runBadge}</span>
+            <Button size="sm" variant="outline" className="h-9" onClick={refreshRun}>
+              <RefreshCcw className="h-4 w-4 mr-2" /> Refresh run
             </Button>
-            <Button size="sm" onClick={startBuild} disabled={isBuilding} className="h-9 bg-primary text-primary-foreground hover:bg-primary/90 neon-glow">
-              {isBuilding ? <RefreshCcw className="h-4 w-4 animate-spin mr-2" /> : <Play className="h-4 w-4 mr-2" />}
-              {isBuilding ? "Compiling..." : "Build Kernel"}
+            <Button size="sm" onClick={startBuild} disabled={busy} className="h-9 bg-primary text-primary-foreground hover:bg-primary/90">
+              <Play className="h-4 w-4 mr-2" /> {token ? "Build Kernel" : "Build on GitHub"}
             </Button>
           </div>
         </header>
 
         <main className="p-6">
           <div className="max-w-7xl mx-auto space-y-8">
-            
+            {error && (
+              <Card className="border-red-500/50"><CardContent className="pt-4 flex gap-2 text-sm text-red-400">
+                <TriangleAlert className="h-4 w-4 shrink-0" /> {error}
+              </CardContent></Card>
+            )}
+
             {activeTab === "dashboard" && (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <Card className="md:col-span-2 border-border/50">
                   <CardHeader>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Cpu className="h-5 w-5 text-primary" />
-                        <CardTitle className="font-headline">Build Overview</CardTitle>
-                      </div>
-                      {buildProgress === 100 && (
-                        <Badge className="bg-primary/20 text-primary border-primary/30 animate-pulse">Build Ready</Badge>
-                      )}
-                    </div>
+                    <CardTitle className="font-headline flex items-center gap-2">
+                      <Smartphone className="h-5 w-5 text-primary" /> Motorola Device Profile
+                    </CardTitle>
+                    <CardDescription>
+                      Per-device builds only — there is no universal Motorola kernel.
+                      Catalog {catalogLive ? "loaded live from the builder repo" : "bundled (live fetch unavailable)"}.
+                      Profiles are source-verified, not yet device-tested.
+                    </CardDescription>
                   </CardHeader>
-                  <CardContent className="space-y-6">
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                      <div className="p-4 rounded-lg bg-muted/20 border border-border/30">
-                        <div className="text-[10px] uppercase text-muted-foreground tracking-widest mb-1">Target Device</div>
-                        <div className="text-sm font-bold font-headline truncate">{deviceModel}</div>
+                  <CardContent className="space-y-4">
+                    <Select value={cfg.device} onValueChange={(v) => set({ device: v })}>
+                      <SelectTrigger className="bg-muted/20"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {profiles.map((p) => (
+                          <SelectItem key={p.codename} value={p.codename}>
+                            {p.model} ({p.codename})
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="custom">Custom Motorola (your kernel source)…</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {profile && (
+                      <div className="grid grid-cols-2 gap-3 text-sm">
+                        <div><span className="text-muted-foreground">SoC:</span> {profile.soc}</div>
+                        <div><span className="text-muted-foreground">Kernel:</span> {profile.kernel_version} · {profile.kmi}</div>
+                        <div><span className="text-muted-foreground">Defconfig:</span> <span className="font-code text-xs">{profile.defconfig}</span></div>
+                        <div><span className="text-muted-foreground">Status:</span> {profile.status} (not device-tested)</div>
+                        <div className="col-span-2 flex flex-wrap gap-3">
+                          <a className="text-primary underline text-xs" href={profile.kernel_repo} target="_blank" rel="noreferrer">Kernel source</a>
+                          <a className="text-primary underline text-xs" href={profile.wiki} target="_blank" rel="noreferrer">LineageOS wiki</a>
+                        </div>
                       </div>
-                      <div className="p-4 rounded-lg bg-muted/20 border border-border/30">
-                        <div className="text-[10px] uppercase text-muted-foreground tracking-widest mb-1">Codename</div>
-                        <div className="text-sm font-bold font-headline truncate">{deviceCodename}</div>
-                      </div>
-                      <div className="p-4 rounded-lg bg-muted/20 border border-border/30">
-                        <div className="text-[10px] uppercase text-muted-foreground tracking-widest mb-1">GKI Version</div>
-                        <div className="text-sm font-bold font-headline truncate">{gkiVersion}</div>
-                      </div>
-                      <div className="p-4 rounded-lg bg-muted/20 border border-border/30">
-                        <div className="text-[10px] uppercase text-muted-foreground tracking-widest mb-1">Compiler</div>
-                        <div className="text-sm font-bold font-headline truncate">{compiler}</div>
-                      </div>
-                    </div>
-                    
-                    <div className="space-y-2">
-                      <div className="flex justify-between text-sm mb-1">
-                        <span className="text-muted-foreground">Compilation Progress</span>
-                        <span className="font-code text-primary">{buildProgress}%</span>
-                      </div>
-                      <Progress value={buildProgress} className="h-2 bg-muted" />
-                    </div>
-
-                    <div className="space-y-3">
-                      <Label className="text-xs uppercase tracking-widest text-muted-foreground">Active Modules</Label>
-                      <div className="flex flex-wrap gap-2">
-                        {kernelSu && <Badge className="bg-primary/20 text-primary border-primary/30">{ksuVariant === "next" ? "KernelSU-Next" : "KernelSU"}</Badge>}
-                        {susfs && <Badge className="bg-secondary/20 text-secondary border-secondary/30">SUSFS {susfsBranch}</Badge>}
-                        {noMount && <Badge className="bg-orange-500/20 text-orange-400 border-orange-500/30">NoMount</Badge>}
-                        {bbr && <Badge className="bg-blue-500/20 text-blue-400 border-blue-500/30">TCP BBR v3</Badge>}
-                        <Badge variant="outline" className="border-border text-muted-foreground">WireGuard</Badge>
-                      </div>
-                    </div>
-                  </CardContent>
-                  <CardFooter className="flex justify-end gap-3 border-t border-border/20 pt-4 bg-muted/5">
-                    {buildProgress === 100 && (
-                      <>
-                        <Button variant="outline" onClick={createFlashableZip} className="border-secondary/50 text-secondary hover:bg-secondary/10">
-                          <FileArchive className="h-4 w-4 mr-2" /> AnyKernel3 ZIP
-                        </Button>
-                        <Button onClick={downloadKernel} className="bg-primary text-primary-foreground hover:bg-primary/90">
-                          <FileDown className="h-4 w-4 mr-2" /> Download Image
-                        </Button>
-                      </>
                     )}
+                    {cfg.device === "custom" && (
+                      <p className="text-sm text-muted-foreground">
+                        Fill the Custom Profile tab with your phone&apos;s exact codename, kernel repo,
+                        branch and defconfig. Unsupported codenames are blocked — a kernel for
+                        another Motorola will not boot yours.
+                      </p>
+                    )}
+                    {CUSTOM_ONLY.map((c) => (
+                      <p key={c.codename} className="text-xs text-muted-foreground">
+                        {c.model} ({c.codename}): {c.note}
+                      </p>
+                    ))}
+                  </CardContent>
+                  <CardFooter className="justify-end border-t border-border/20 pt-4">
+                    <Button onClick={startBuild} disabled={busy} className="bg-primary text-primary-foreground">
+                      <Play className="h-4 w-4 mr-2" /> {token ? "Dispatch real build" : "Open GitHub to run build"}
+                    </Button>
                   </CardFooter>
                 </Card>
 
                 <Card className="border-border/50">
-                  <CardHeader>
-                    <div className="flex items-center gap-2">
-                      <Zap className="h-5 w-5 text-secondary" />
-                      <CardTitle className="font-headline">Quick Stats</CardTitle>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="flex justify-between items-center py-2 border-b border-border/20">
-                      <span className="text-sm text-muted-foreground">KMI Version</span>
-                      <span className="text-xs font-code truncate max-w-[120px]">{kmiVersion}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-2 border-b border-border/20">
-                      <span className="text-sm text-muted-foreground">Branch</span>
-                      <span className="text-sm font-code">{kernelBranch}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-2 border-b border-border/20">
-                      <span className="text-sm text-muted-foreground">NoMount Patch</span>
-                      <span className="text-xs text-primary">{noMount ? "Active" : "Disabled"}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-2">
-                      <span className="text-sm text-muted-foreground">Compiler Load</span>
-                      <span className="text-sm font-code text-secondary">88%</span>
-                    </div>
-                    <div className="pt-4">
-                      <Button variant="outline" className="w-full border-border/50 text-xs">View History</Button>
-                    </div>
+                  <CardHeader><CardTitle className="font-headline text-sm uppercase tracking-widest">Latest real run</CardTitle></CardHeader>
+                  <CardContent className="space-y-3 text-sm">
+                    {run ? (<>
+                      <div>Status: <b>{run.status}</b>{run.conclusion ? ` · ${run.conclusion}` : ""}</div>
+                      <div className="text-muted-foreground text-xs">{new Date(run.created_at).toLocaleString()}</div>
+                      <a className="text-primary underline flex items-center gap-1" href={run.html_url} target="_blank" rel="noreferrer">
+                        Run + logs on GitHub <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </>) : <p className="text-muted-foreground">No workflow runs yet. Your first build is the end-to-end proof.</p>}
+                    <p className="text-xs text-muted-foreground">
+                      Progress is the real run status above — never a simulated percentage.
+                      Downloads only ever point at real build artifacts.
+                    </p>
                   </CardContent>
                 </Card>
-                
-                <div className="md:col-span-3">
-                  <KernelLogs logs={logs} />
-                </div>
               </div>
             )}
 
             {activeTab === "setup" && (
               <Card className="border-border/50">
                 <CardHeader>
-                  <CardTitle className="font-headline text-2xl flex items-center gap-2">
-                    <Settings2 className="h-6 w-6 text-primary" /> Project Setup
-                  </CardTitle>
-                  <CardDescription>Configure your kernel source and target device compatibility</CardDescription>
+                  <CardTitle className="font-headline flex items-center gap-2"><Cpu className="h-5 w-5 text-primary" /> Custom Profile + GitHub Token</CardTitle>
+                  <CardDescription>Any Motorola can be added with its own kernel source. Overrides also apply to catalog profiles.</CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-6">
-                  <div className="grid gap-6">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label className="flex items-center gap-2"><Globe className="h-3.5 w-3.5" /> Kernel Source Repository URL</Label>
-                        <Input 
-                          type="text"
-                          placeholder="https://github.com/..." 
-                          value={kernelUrl} 
-                          onChange={(e) => setKernelUrl(e.target.value)} 
-                          className="bg-muted/20" 
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="flex items-center gap-2"><GitBranch className="h-3.5 w-3.5" /> Default Branch</Label>
-                        <Input 
-                          type="text"
-                          placeholder="main" 
-                          value={kernelBranch} 
-                          onChange={(e) => setKernelBranch(e.target.value)} 
-                          className="bg-muted/20" 
-                        />
-                      </div>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-2"><Label>Codename (ro.product.device)</Label>
+                      <Input value={cfg.customCodename} onChange={(e) => set({ customCodename: e.target.value })} placeholder="fogna" className="bg-muted/20" /></div>
+                    <div className="space-y-2"><Label>Kernel repo URL</Label>
+                      <Input value={cfg.kernelRepo} onChange={(e) => set({ kernelRepo: e.target.value })} placeholder="https://github.com/LineageOS/android_kernel_motorola_…" className="bg-muted/20" /></div>
+                    <div className="space-y-2"><Label>Kernel branch</Label>
+                      <Input value={cfg.kernelBranch} onChange={(e) => set({ kernelBranch: e.target.value })} placeholder="lineage-23.2" className="bg-muted/20" /></div>
+                    <div className="space-y-2"><Label>Defconfig</Label>
+                      <Input value={cfg.defconfig} onChange={(e) => set({ defconfig: e.target.value })} placeholder="vendor/…_defconfig" className="bg-muted/20" /></div>
+                    <div className="space-y-2"><Label>Config fragments (comma-separated)</Label>
+                      <Input value={cfg.configFragments} onChange={(e) => set({ configFragments: e.target.value })} className="bg-muted/20" /></div>
+                    <div className="space-y-2"><Label>SUSFS branch (must match kernel/KMI)</Label>
+                      <Input value={cfg.susfsBranch} onChange={(e) => set({ susfsBranch: e.target.value })} placeholder="gki-android13-5.15" className="bg-muted/20" /></div>
+                  </div>
+                  <div className="border-t border-border/30 pt-4 space-y-2">
+                    <Label className="flex items-center gap-2"><KeyRound className="h-4 w-4" /> GitHub token (optional, for in-app dispatch)</Label>
+                    <div className="flex gap-2">
+                      <Input type="password" value={token} onChange={(e) => saveToken(e.target.value)}
+                        placeholder="Fine-grained PAT with Actions read/write on android-kernel-build" className="bg-muted/20" />
+                      <Button variant="outline" onClick={() => saveToken("")}><Trash2 className="h-4 w-4 mr-2" /> Clear</Button>
                     </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label className="flex items-center gap-2"><Smartphone className="h-3.5 w-3.5" /> Device Model Name</Label>
-                        <Input 
-                          type="text"
-                          placeholder="Google Pixel 8" 
-                          value={deviceModel} 
-                          onChange={(e) => setDeviceModel(e.target.value)} 
-                          className="bg-muted/20" 
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="flex items-center gap-2"><Terminal className="h-3.5 w-3.5" /> Device Codename</Label>
-                        <Input 
-                          type="text"
-                          placeholder="shiba" 
-                          value={deviceCodename} 
-                          onChange={(e) => setDeviceCodename(e.target.value)} 
-                          className="bg-muted/20" 
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label className="flex items-center gap-2"><Layers className="h-3.5 w-3.5" /> GKI Version</Label>
-                        <Select value={gkiVersion} onValueChange={setGkiVersion}>
-                          <SelectTrigger className="bg-muted/20">
-                            <SelectValue placeholder="Select GKI version" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="android12-5.10">Android 12 (5.10)</SelectItem>
-                            <SelectItem value="android13-5.15">Android 13 (5.15)</SelectItem>
-                            <SelectItem value="android14-6.1">Android 14 (6.1)</SelectItem>
-                            <SelectItem value="android15-6.6">Android 15 (6.6)</SelectItem>
-                            <SelectItem value="legacy">Non-GKI (Legacy)</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="flex items-center gap-2"><Activity className="h-3.5 w-3.5" /> Target KMI (Kernel Module Interface)</Label>
-                        <Input 
-                          type="text"
-                          placeholder="v5.15-android13" 
-                          value={kmiVersion} 
-                          onChange={(e) => setKmiVersion(e.target.value)} 
-                          className="bg-muted/20" 
-                        />
-                        <p className="text-[10px] text-muted-foreground italic px-1">Must match your device's expected KMI for module compatibility.</p>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label>Kernel Local Path (for compilation)</Label>
-                      <div className="flex gap-2">
-                        <Input value={projectPath} onChange={(e) => setProjectPath(e.target.value)} className="bg-muted/20" />
-                        <Button variant="outline" size="icon"><FolderOpen className="h-4 w-4" /></Button>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label>Toolchain Selection</Label>
-                      <div className="grid grid-cols-3 gap-2">
-                        <Button variant={compiler.includes("Clang") ? "default" : "outline"} onClick={() => setCompiler("Clang 17.0.4")} className="text-xs">Clang 17.0.4</Button>
-                        <Button variant={compiler.includes("GCC") ? "default" : "outline"} onClick={() => setCompiler("GCC 13.2")} className="text-xs">GCC 13.2</Button>
-                        <Button variant={compiler.includes("Proton") ? "default" : "outline"} onClick={() => setCompiler("Proton Clang")} className="text-xs">Proton Clang</Button>
-                      </div>
-                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Stored only in this browser&apos;s localStorage, sent only to api.github.com.
+                      Without a token, Build opens the GitHub workflow page and you click Run workflow yourself.
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Exact workflow inputs for this config</Label>
+                    <pre className="bg-muted/20 rounded p-3 text-xs font-code whitespace-pre-wrap">{inputsText}</pre>
+                    <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(inputsText)}>
+                      <Copy className="h-4 w-4 mr-2" /> Copy inputs
+                    </Button>
                   </div>
                 </CardContent>
-                <CardFooter className="bg-muted/10 border-t border-border/30 pt-4">
-                  <Button className="ml-auto neon-glow"><Save className="h-4 w-4 mr-2" /> Save Configuration</Button>
-                </CardFooter>
               </Card>
             )}
 
             {activeTab === "patching" && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <Card className="border-border/50 overflow-hidden">
-                  <div className="h-1 bg-primary neon-glow" />
-                  <CardHeader>
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="font-headline flex items-center gap-2">
-                        <ShieldAlert className="h-5 w-5 text-primary" /> KernelSU Variant
-                      </CardTitle>
-                      <Switch checked={kernelSu} onCheckedChange={setKernelSu} />
-                    </div>
-                    <CardDescription>Choose your root integration type</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-6">
-                    <RadioGroup value={ksuVariant} onValueChange={setKsuVariant} disabled={!kernelSu} className="grid grid-cols-1 gap-4">
-                      <div className="flex items-center space-x-2 p-3 rounded-lg border border-border/50 hover:bg-muted/20 cursor-pointer transition-colors">
-                        <RadioGroupItem value="official" id="official" />
-                        <Label htmlFor="official" className="flex-1 cursor-pointer">
-                          <div className="font-bold">Official KernelSU</div>
-                          <div className="text-[10px] text-muted-foreground">Stable kernel-level root access</div>
-                        </Label>
-                      </div>
-                      <div className="flex items-center space-x-2 p-3 rounded-lg border border-border/50 hover:bg-muted/20 cursor-pointer transition-colors">
-                        <RadioGroupItem value="next" id="next" />
-                        <Label htmlFor="next" className="flex-1 cursor-pointer">
-                          <div className="font-bold text-secondary">KernelSU-Next</div>
-                          <div className="text-[10px] text-muted-foreground">Enhanced features & experimental patches</div>
-                        </Label>
-                      </div>
-                    </RadioGroup>
-                  </CardContent>
-                </Card>
-
-                <Card className="border-border/50 overflow-hidden">
-                  <div className="h-1 bg-secondary purple-glow" />
-                  <CardHeader>
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="font-headline flex items-center gap-2">
-                        <ShieldCheck className="h-5 w-5 text-secondary" /> SUSFS Integration
-                      </CardTitle>
-                      <Switch checked={susfs} onCheckedChange={setSusfs} />
-                    </div>
-                    <CardDescription>Advanced filesystem hiding for security</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="space-y-2">
-                      <Label className="text-xs">SUSFS Repository Branch</Label>
-                      <Input 
-                        type="text"
-                        placeholder="v1.5.x" 
-                        value={susfsBranch} 
-                        onChange={(e) => setSusfsBranch(e.target.value)} 
-                        disabled={!susfs}
-                        className="bg-muted/20" 
-                      />
-                    </div>
-                    
-                    <div className="pt-4 border-t border-border/20 space-y-3">
-                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <EyeOff className="h-4 w-4 text-orange-400" />
-                          <Label className="text-sm font-bold">NoMount (maxsteeel)</Label>
-                        </div>
-                        <Switch checked={noMount} onCheckedChange={setNoMount} />
-                      </div>
-                      <p className="text-[10px] text-muted-foreground leading-relaxed">
-                        maxsteeel's NoMount patches add hooks to prevent detection of modified filesystems by preventing certain mounting behaviors.
-                      </p>
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
-            )}
-
-            {activeTab === "logs" && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-headline text-2xl font-bold flex items-center gap-2">
-                    <Terminal className="h-6 w-6 text-primary" /> Build Output
-                  </h2>
-                  <div className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={() => setLogs([])}>Clear Console</Button>
-                    <Button variant="outline" size="sm" onClick={downloadKernel} disabled={buildProgress < 100} className="border-primary/50 text-primary">Export Log</Button>
-                  </div>
-                </div>
-                <KernelLogs logs={logs} />
-              </div>
-            )}
-
-            {activeTab === "ai" && (
-              <div className="h-[600px]">
-                <AITroubleshooter logsText={logsText} />
-              </div>
-            )}
-
-            {activeTab === "flashable" && (
               <Card className="border-border/50">
                 <CardHeader>
-                  <CardTitle className="font-headline text-2xl flex items-center gap-2">
-                    <Box className="h-6 w-6 text-secondary" /> AnyKernel3 Flashable Creator
-                  </CardTitle>
-                  <CardDescription>Bundle your kernel into an AnyKernel3 flashable ZIP for recovery installation</CardDescription>
+                  <CardTitle className="font-headline flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-primary" /> Patching</CardTitle>
+                  <CardDescription>Pinned versions; a patch that does not apply fails the build loudly.</CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-8">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <div className="space-y-6">
-                      <div className="space-y-3">
-                        <Label>Zipping Template</Label>
-                        <div className="grid grid-cols-1 gap-2">
-                          <Button variant="default" className="justify-start h-auto p-4 border-2 border-primary">
-                            <div className="text-left">
-                              <div className="font-bold flex items-center gap-2"><Binary className="h-4 w-4" /> AnyKernel3 (v3.0.x)</div>
-                              <div className="text-xs opacity-70">Universal installer for generic recovery scripts</div>
-                            </div>
-                          </Button>
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <Label>ZIP Filename Format</Label>
-                        <Input type="text" placeholder={`Lineage-${deviceCodename}-Kernel-AnyKernel3.zip`} className="bg-muted/20" />
-                        <p className="text-[10px] text-muted-foreground italic">Template: AnyKernel3-Lineage-{deviceCodename}.zip</p>
-                      </div>
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-2">
-                          <Switch defaultChecked />
-                          <Label className="text-xs">Include DTB/DTBO blobs</Label>
-                        </div>
-                      </div>
+                <CardContent className="space-y-5">
+                  <div className="space-y-2"><Label>KernelSU variant</Label>
+                    <Select value={cfg.ksuVariant} onValueChange={(v) => set({ ksuVariant: v as BuildConfig["ksuVariant"] })}>
+                      <SelectTrigger className="bg-muted/20"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="off">Off (stock kernel)</SelectItem>
+                        <SelectItem value="official">Official KernelSU v3.3.1</SelectItem>
+                        <SelectItem value="next">KernelSU-Next v3.4.2</SelectItem>
+                      </SelectContent>
+                    </Select></div>
+                  {([
+                    ["susfs", "SUSFS", "Root hiding; branch matched to this kernel/KMI. Requires KernelSU."],
+                    ["nomount", "NoMount", "VFS path redirection (maxsteeel/nomount, pinned)."],
+                    ["bbr", "TCP BBR", "BBR as default congestion control."],
+                  ] as const).map(([key, label, note]) => (
+                    <div key={key} className="flex items-center justify-between">
+                      <div><div className="font-bold text-sm">{label}</div>
+                        <div className="text-xs text-muted-foreground">{note}</div></div>
+                      <Switch checked={cfg[key]} onCheckedChange={(v) => set({ [key]: v })} />
                     </div>
-
-                    <div className="bg-muted/10 rounded-xl p-6 border border-border/50 flex flex-col items-center justify-center text-center">
-                      {buildProgress === 100 ? (
-                        <>
-                          <div className="w-16 h-16 rounded-full bg-primary/20 flex items-center justify-center mb-4 neon-glow">
-                            <CheckCircle2 className="h-8 w-8 text-primary" />
-                          </div>
-                          <h4 className="font-headline text-xl mb-2">Build Ready</h4>
-                          <p className="text-sm text-muted-foreground mb-6">Your compiled Image for {deviceCodename} is available for zipping.</p>
-                          <div className="flex flex-col gap-2 w-full">
-                            <Button onClick={createFlashableZip} className="w-full bg-secondary text-secondary-foreground hover:bg-secondary/90 purple-glow">
-                              <FileArchive className="h-4 w-4 mr-2" /> Generate AnyKernel3 ZIP
-                            </Button>
-                            <Button onClick={downloadKernel} variant="outline" className="w-full border-primary/50 text-primary hover:bg-primary/10">
-                              <FileDown className="h-4 w-4 mr-2" /> Download Raw Image
-                            </Button>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="w-16 h-16 rounded-full bg-muted/20 flex items-center justify-center mb-4">
-                            <Box className="h-8 w-8 opacity-20" />
-                          </div>
-                          <h4 className="font-headline text-xl mb-2">Build Required</h4>
-                          <p className="text-sm text-muted-foreground">Complete a kernel compilation before generating a flashable package.</p>
-                        </>
-                      )}
-                    </div>
-                  </div>
+                  ))}
                 </CardContent>
               </Card>
             )}
 
-            {activeTab === "compilation" && (
-              <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-                <div className="lg:col-span-1 space-y-6">
-                  <Card className="border-border/50">
-                    <CardHeader>
-                      <CardTitle className="text-sm font-headline uppercase tracking-widest text-muted-foreground">Network & Optimization</CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <div className="flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2">
-                          <Activity className="h-4 w-4 text-blue-400" />
-                          <span>TCP BBR v3</span>
-                        </div>
-                        <Switch checked={bbr} onCheckedChange={setBbr} />
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span>LTO (Optimization)</span>
-                        <Switch defaultChecked />
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span>Thin-LTO</span>
-                        <Switch defaultChecked />
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span>CFI Security</span>
-                        <Switch />
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-                
-                <div className="lg:col-span-3 space-y-6">
-                   <Card className="border-border/50 bg-[#0c120d]">
-                    <CardHeader className="flex flex-row items-center justify-between pb-2 border-b border-border/10">
-                      <div className="flex items-center gap-2">
-                        <div className={`h-2 w-2 rounded-full ${isBuilding ? "bg-secondary animate-pulse" : buildProgress === 100 ? "bg-primary" : "bg-muted"}`} />
-                        <CardTitle className={`font-headline ${isBuilding ? "text-secondary" : buildProgress === 100 ? "text-primary" : "text-muted-foreground"}`}>
-                          {isBuilding ? "Live Compilation" : buildProgress === 100 ? "Compilation Complete" : "Waiting to Compile"}
-                        </CardTitle>
-                      </div>
-                      <div className="text-xs font-code text-muted-foreground">Jobs: -j$(nproc)</div>
-                    </CardHeader>
-                    <CardContent className="pt-6">
-                      <KernelLogs logs={logs} />
-                    </CardContent>
-                   </Card>
-                </div>
-              </div>
+            {activeTab === "logs" && (
+              <Card className="border-border/50">
+                <CardHeader><CardTitle className="font-headline">Build Run</CardTitle>
+                  <CardDescription>Real GitHub Actions status. Full logs live on the run page.</CardDescription></CardHeader>
+                <CardContent className="space-y-3 text-sm">
+                  {run ? (<>
+                    <div>Run #{run.id}: <b>{run.status}</b>{run.conclusion ? ` · ${run.conclusion}` : ""}</div>
+                    <a className="text-primary underline flex items-center gap-1" href={run.html_url} target="_blank" rel="noreferrer">
+                      Open run + step logs <ExternalLink className="h-3 w-3" /></a>
+                  </>) : <p className="text-muted-foreground">No runs yet.</p>}
+                  <Button variant="outline" size="sm" onClick={() => { refreshRun(); startPolling(); }}>
+                    <RefreshCcw className="h-4 w-4 mr-2" /> Poll every 15s
+                  </Button>
+                </CardContent>
+              </Card>
             )}
 
+            {activeTab === "flashable" && (
+              <Card className="border-border/50">
+                <CardHeader><CardTitle className="font-headline flex items-center gap-2">
+                  <CheckCircle2 className="h-5 w-5 text-primary" /> Downloads (real artifacts only)</CardTitle>
+                  <CardDescription>
+                    Back up boot + vendor_boot before flashing. Flash only the ZIP built for your
+                    exact codename and Android version.
+                  </CardDescription></CardHeader>
+                <CardContent className="space-y-3">
+                  {artifacts.length === 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      No artifacts yet — they appear here after a successful real build.
+                      Nothing is generated locally.
+                    </p>
+                  )}
+                  {artifacts.map((a) => (
+                    <div key={a.id} className="flex items-center justify-between border border-border/40 rounded p-3">
+                      <div className="text-sm"><b>{a.name}</b>
+                        <span className="text-muted-foreground"> · {(a.size_in_bytes / 1048576).toFixed(1)} MB{a.expired ? " · expired" : ""}</span></div>
+                      {token ? (
+                        <Button size="sm" disabled={a.expired} onClick={() =>
+                          downloadArtifact(a, token).catch((e) => setError(String(e)))}>
+                          <FileDown className="h-4 w-4 mr-2" /> Download
+                        </Button>
+                      ) : (
+                        <a href={run?.html_url} target="_blank" rel="noreferrer">
+                          <Button size="sm" variant="outline"><ExternalLink className="h-4 w-4 mr-2" /> Get on GitHub</Button>
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            )}
+
+            {activeTab === "links" && (
+              <Card className="border-border/50">
+                <CardHeader><CardTitle className="font-headline flex items-center gap-2">
+                  <Link2 className="h-5 w-5 text-primary" /> Built-in Links</CardTitle></CardHeader>
+                <CardContent className="space-y-3">
+                  {LINKS.map((l) => (
+                    <div key={l.url} className="flex items-center justify-between gap-4">
+                      <div><a className="text-primary underline text-sm" href={l.url} target="_blank" rel="noreferrer">{l.label}</a>
+                        <div className="text-xs text-muted-foreground">{l.note}</div></div>
+                      <ExternalLink className="h-4 w-4 text-muted-foreground shrink-0" />
+                    </div>
+                  ))}
+                  <div className="border-t border-border/30 pt-3 space-y-2">
+                    <div className="text-sm font-bold">Profile kernel sources</div>
+                    {profiles.map((p) => (
+                      <div key={p.codename} className="text-xs flex gap-3">
+                        <span className="font-code">{p.codename}</span>
+                        <a className="text-primary underline" href={p.kernel_repo} target="_blank" rel="noreferrer">source</a>
+                        <a className="text-primary underline" href={p.wiki} target="_blank" rel="noreferrer">wiki</a>
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
           </div>
         </main>
       </SidebarInset>

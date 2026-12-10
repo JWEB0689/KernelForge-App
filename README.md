@@ -1,25 +1,65 @@
 # KernelForge
 
-KernelForge is a mobile application built with Next.js and Capacitor, designed to streamline and automate Android custom kernel development and packaging directly from your device.
+Real per-device Motorola Android kernel builds — no simulated progress,
+no placeholder kernel images, no fake ZIPs.
 
-## Overview
-This application serves as a comprehensive dashboard and toolkit for Android modders and kernel developers. Instead of relying heavily on manual terminal compilation, KernelForge allows you to visually orchestrate:
-- **Automated Kernel Patching**: Easily configure customized kernel builds for modern Android devices. Integrate critical root and filesystem hiding frameworks like KernelSU, SUSFS, and NoMount seamlessly into your kernel source.
-- **AnyKernel3 Packaging**: Avoid manually copying `Image.lz4` files around. The system helps you output completed, flashable AnyKernel3 ZIPs that are immediately ready for custom recovery installation.
-- **AI-Powered Log Analysis**: An integrated AI troubleshooter module that can quickly scan messy log outputs for KMI/GKI compatibility issues, failed patch hooks, and missing dependencies, saving hours of debugging time.
+KernelForge is the front end; compilation happens in GitHub Actions in
+[JWEB0689/android-kernel-build](https://github.com/JWEB0689/android-kernel-build)
+(workflow: **KernelForge — Motorola Kernel Builder**). A phone/browser
+cannot compile a kernel, so the app dispatches and monitors the real
+workflow run and downloads its real AnyKernel3 artifact.
 
-## Mobile Native Architecture
-KernelForge is a locally installable Android app (ARM64). It leverages a Capacitor wrapper around a statically exported Next.js frontend to give you full standalone functionality directly on your phone.
-- Web Framework: **Next.js 15**
-- Native Bridge: **Capacitor 6**
+## Suitable for all Motorola phones — honestly
 
-## Local Development
-- `npm run dev` to start a browser-based development layout.
+There is **no universal Motorola kernel**. Each phone builds from its own
+kernel source/defconfig, and the flashable ZIP device-checks the exact
+codename. KernelForge supports every Motorola two ways:
 
-## Automated APK Builds & Releases
-This repository is configured with a complete GitHub Actions CI/CD pipeline. 
-Whenever a new version tag (e.g., `v1.0.0`) is pushed to this repository, GitHub Actions will:
-1. Compile the Next.js static payload.
-2. Inject it into the Android Capacitor wrapper.
-3. Automatically build, align, and sign the `arm64-v8a` APK.
-4. Publish the finished APK right to the "Releases" page for easy downloading and sideloading.
+1. **Catalog profiles** (`src/lib/devices.json`, fetched live from the
+   builder repo with bundled fallback): rtwo, eqs, fogos, bangkk, dubai,
+   berlin, devon, hawao, nio — LineageOS kernel trees, repo/branch/defconfig
+   verified to exist. Status is *source-verified, not device-tested* until
+   a profile is compiled and flashed on hardware.
+2. **Custom profile** for any other Motorola: supply codename
+   (`ro.product.device`), kernel repo, branch and defconfig. Unsupported
+   codenames without a custom profile are blocked with a clear message.
+   Example: Moto G Play (2024) `fogna` has no verified LineageOS kernel
+   source, so it is custom-only.
+
+## Build flow
+
+- **With a GitHub token** (fine-grained PAT, Actions read/write on
+  android-kernel-build): paste it in Custom Profile — stored only in
+  localStorage, sent only to api.github.com, clearable any time. The app
+  dispatches the workflow, polls the real run, and downloads the artifact.
+- **Without a token**: Build opens the GitHub workflow page with the exact
+  input values shown (copyable) in the app; click **Run workflow** there,
+  then watch the real run status/downloads in the app.
+
+Options: KernelSU off/official (v3.3.1)/Next (v3.4.2), SUSFS (per-KMI
+branch, requires KernelSU), NoMount, TCP BBR. Patches are pinned and a
+patch that does not apply fails the build loudly.
+
+## Before flashing
+
+Back up `boot` and `vendor_boot` first. Flash only the ZIP built for your
+exact codename and Android version. A wrong kernel means a bootloop; the
+backup is the way back.
+
+## Built-in links
+
+The app's Built-in Links tab: builder workflow/repo, this repo, AnyKernel3,
+KernelSU, KernelSU-Next, SUSFS, NoMount, LineageOS device wiki, and every
+profile's kernel source + wiki page.
+
+## Development
+
+Next.js + Capacitor (static export). `npm run dev`, `npm run typecheck`,
+`npm run build`. Keep `src/lib/devices.json` in sync with
+android-kernel-build `devices.json` (the app prefers the live copy).
+
+## Adding a Motorola profile
+
+Verify the kernel repo+branch+defconfig+fragments exist, add the profile
+to `devices.json` in both repos, and add the codename to the builder
+workflow's `device` options.

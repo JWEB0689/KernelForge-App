@@ -3,12 +3,11 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupConte
 
 const navItems = [
   { title: "Dashboard", icon: LayoutDashboard, id: "dashboard" },
-  { title: "Project Setup", icon: FolderCode, id: "setup" },
+  { title: "Custom Profile", icon: FolderCode, id: "setup" },
   { title: "Kernel Patching", icon: ShieldCheck, id: "patching" },
-  { title: "Compilation", icon: Cpu, id: "compilation" },
-  { title: "Log Viewer", icon: Terminal, id: "logs" },
-  { title: "Flashable Creator", icon: PackageSearch, id: "flashable" },
-  { title: "AI Assistant", icon: Bot, id: "ai" },
+  { title: "Build Run", icon: Terminal, id: "logs" },
+  { title: "Downloads", icon: PackageSearch, id: "flashable" },
+  { title: "Built-in Links", icon: Bot, id: "links" },
 ];
 
 interface SidebarNavProps {
@@ -25,7 +24,7 @@ export function SidebarNav({ activeTab, onTabChange }: SidebarNavProps) {
             <Cpu className="text-primary-foreground h-6 w-6" />
           </div>
           <h1 className="font-headline text-xl font-bold tracking-tight text-primary">
-            K-CRAFTER
+            KERNELFORGE
           </h1>
         </div>
       </SidebarHeader>
