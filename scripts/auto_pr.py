@@ -82,7 +82,8 @@ def normalize_error_signature(workflow_name: str, failed_log: str) -> str:
     if not key_line and lines:
         key_line = lines[-1]
     normalized = VOLATILE_RE.sub("<N>", key_line).lower()[:200]
-    digest = hashlib.sha256(f"{workflow_name.strip().lower()}\n{normalized}".encode("utf-8")).hexdigest()
+    wf_name = (workflow_name or "").strip().lower()
+    digest = hashlib.sha256(f"{wf_name}\n{normalized}".encode("utf-8")).hexdigest()
     return digest[:10]
 
 
@@ -186,6 +187,8 @@ def check_existing_pr(branch: str, *, force_retry: bool = False) -> str | None:
         prs = json.loads(raw)
     except json.JSONDecodeError:
         return None
+    if not isinstance(prs, list):
+        return None
     for pr in prs:
         if pr.get("state") == "OPEN":
             return f"Open PR already exists for {branch}: {pr.get('url')}"
@@ -205,6 +208,8 @@ def fetch_rejected_attempts() -> str:
     try:
         prs = json.loads(raw)
     except json.JSONDecodeError:
+        return ""
+    if not isinstance(prs, list):
         return ""
     rejected = [
         p for p in prs
@@ -272,18 +277,19 @@ def fetch_context(
         )
         meta = json.loads(raw)
         failed_log = run(["gh", "run", "view", run_id, "--log-failed"], check=False)
-        sig = normalize_error_signature(meta.get("name", ""), failed_log)
+        wf_name = meta.get("name") or "workflow"
+        sig = normalize_error_signature(wf_name, failed_log)
         if len(failed_log) > MAX_LOG_CHARS:
             failed_log = "...[truncated]...\n" + failed_log[-MAX_LOG_CHARS:]
         context = (
-            f"Failed GitHub Actions Workflow: {meta.get('name')} (run {run_id}, signature {sig})\n"
+            f"Failed GitHub Actions Workflow: {wf_name} (run {run_id}, signature {sig})\n"
             f"Branch: {meta.get('headBranch')} | Commit: {meta.get('headSha')}\n"
             f"URL: {meta.get('url')}\n\n"
             f"Failed Job Logs:\n{failed_log or '(no failed log output captured)'}"
         )
         branch = f"auto-pr/fix-{sig}"
-        title = f"fix: repair failed workflow {meta.get('name', run_id)}"
-        footer = f"Addresses failed workflow run: {meta.get('url', run_id)} (signature `{sig}`)"
+        title = f"fix: repair failed workflow {wf_name}"
+        footer = f"Addresses failed workflow run: {meta.get('url') or run_id} (signature `{sig}`)"
         return branch, title, footer, context, None
 
     raise SystemExit(
@@ -385,11 +391,21 @@ def open_or_update_pr(branch: str, title: str, body: str, draft: bool) -> str:
     run(["git", "commit", "-m", title])
     run(["git", "push", "--force-with-lease", "-u", "origin", branch])
 
-    existing = json.loads(
-        run(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "url"])
+    existing_raw = run(
+        ["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "url"],
+        check=False,
     )
+    existing = []
+    if existing_raw:
+        try:
+            parsed = json.loads(existing_raw)
+            if isinstance(parsed, list):
+                existing = parsed
+        except json.JSONDecodeError:
+            pass
     if existing:
         pr_url = existing[0]["url"]
+        run(["gh", "pr", "edit", pr_url, "--title", title, "--body", body], check=False)
         print(f"Updated existing PR: {pr_url}")
         return pr_url
 
@@ -404,7 +420,10 @@ def open_or_update_pr(branch: str, title: str, body: str, draft: bool) -> str:
 def filter_changes(changes: list[dict], *, allow_workflow_edits: bool) -> list[dict]:
     if allow_workflow_edits:
         return changes
-    kept = [c for c in changes if not c["path"].lstrip("./").startswith(".github/workflows/")]
+    kept = [
+        c for c in changes
+        if Path(c["path"]).parts[:2] != (".github", "workflows")
+    ]
     if len(kept) != len(changes):
         print("Skipping .github/workflows/* edits because AUTO_PR_TOKEN is not configured.")
     return kept
@@ -467,6 +486,7 @@ def main() -> int:
     if verify_err:
         print(f"Initial verification failed; requesting one self-correction:\n{verify_err}")
         run(["git", "checkout", "--", "."], check=False)
+        run(["git", "clean", "-fd"], check=False)
         retry_prompt = f"{prompt}\n\n## Previous Patch Failed Verification\n{verify_err}\nFix the error and return corrected JSON."
         result = call_llm(
             base_url, api_key, model, retry_prompt, allow_workflow_edits=allow_workflow_edits
@@ -482,6 +502,7 @@ def main() -> int:
         if verify_err2:
             print(f"Verification failed after self-correction; aborting PR:\n{verify_err2}")
             run(["git", "checkout", "--", "."], check=False)
+            run(["git", "clean", "-fd"], check=False)
             mark_issue_label(issue_number, "needs-human")
             return 0
 

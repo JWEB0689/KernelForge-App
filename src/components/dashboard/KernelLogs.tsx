@@ -18,7 +18,7 @@ export function KernelLogs({ logs }: KernelLogsProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    bottomRef.current?.scrollIntoView({ behavior: "auto" });
   }, [logs]);
 
   return (

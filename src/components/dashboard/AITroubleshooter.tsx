@@ -78,7 +78,7 @@ export function AITroubleshooter({ logsText }: AITroubleshooterProps) {
                 <div className="grid gap-2">
                   {result.identifiedErrors.map((err, i) => (
                     <div key={i} className="flex gap-3 text-sm bg-red-500/5 border border-red-500/20 p-3 rounded-lg">
-                      <span className="text-red-400 font-bold shrink-0">E0{i + 1}</span>
+                      <span className="text-red-400 font-bold shrink-0">E{String(i + 1).padStart(2, "0")}</span>
                       <span className="text-foreground/90">{err}</span>
                     </div>
                   ))}
