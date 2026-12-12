@@ -72,6 +72,8 @@ jobs:
       USE_CCACHE: "1"
       CCACHE_DIR: /home/runner/android/.ccache
       CCACHE_MAXSIZE: 2G
+      TMPDIR: /home/runner/android/tmp
+      XDG_CACHE_HOME: /home/runner/android/.cache
       DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Install build dependencies
@@ -117,7 +119,9 @@ jobs:
           remove-large-packages: "true"
 
       - name: Show disk + memory
-        run: df -h; free -h; swapon --show || true
+        run: |
+          mkdir -p "$TMPDIR" "$XDG_CACHE_HOME"
+          df -h; free -h; swapon --show || true
 
       - name: Restore ccache
         uses: actions/cache@v4
@@ -179,17 +183,77 @@ jobs:
                                    "kernel/motorola/sm8550-modules",
                                    "kernel/motorola/sm8550-devicetrees"):
                   root.remove(p)
+          # Trim projects fogona never builds (emulator/Google devices,
+          # other-SoC CAF HALs, GKI prebuilts, tests, x86 webview): a full
+          # sync overflowed the 112G build volume (run 49033906118).
+          # Generated from the synced manifest itself, name+path pairs so
+          # same-named CAF projects for other SoCs don't take fogona's.
+          trim_prefixes = (
+              "device/google/", "device/generic/", "device/google_car",
+              "device/lineage/atv", "device/lineage/car",
+              "kernel/prebuilts/", "prebuilts/android-emulator",
+              "prebuilts/qemu-kernel", "prebuilts/vndk/v31",
+              "prebuilts/vndk/v32", "prebuilts/vndk/v33",
+              "test/", "tools/tradefederation/",
+              "lineage/", "external/chromium-web-tests",
+              "external/chromium-crossbench",
+              "prebuilts/gcc/linux-x86/host/x86_64-w64-mingw32-4.8",
+              "hardware/qcom/sm7250/", "hardware/qcom/sm8150/",
+              "hardware/qcom-caf/msm8953/", "hardware/qcom-caf/sdm660/",
+              "hardware/qcom-caf/sm8150/", "hardware/qcom-caf/sm8250/",
+              "hardware/qcom-caf/sm8350/", "hardware/qcom-caf/sm8450/",
+              "hardware/qcom-caf/sm8450-6.6/", "hardware/qcom-caf/sm8550/",
+              "hardware/qcom-caf/sm8650/", "hardware/qcom-caf/sm8750/",
+              "hardware/qcom-caf/sm8850/",
+          )
+          trim_exact = {
+              "external/chromium-webview/prebuilt/arm",
+              "external/chromium-webview/prebuilt/x86",
+              "external/chromium-webview/prebuilt/x86_64",
+              "device/qcom/sepolicy_vndr/sm8450",
+              "device/qcom/sepolicy_vndr/sm8550",
+              "device/qcom/sepolicy_vndr/sm8650",
+              "device/qcom/sepolicy_vndr/sm8750",
+              "device/qcom/sepolicy_vndr/sm8850",
+              "hardware/google/pixel",
+              "hardware/google/pixel-sepolicy",
+          }
+          import glob
+          trimmed = 0
+          for mf in [".repo/manifests/default.xml"] + \
+                  glob.glob(".repo/manifests/snippets/*.xml"):
+              mroot = ET.parse(mf).getroot()
+              for proj in mroot.findall("project"):
+                  ppath = proj.get("path") or proj.get("name")
+                  if ppath in trim_exact or ppath.startswith(trim_prefixes):
+                      root.append(ET.Element("remove-project", {
+                          "name": proj.get("name"), "path": ppath,
+                          "optional": "true"}))
+                      trimmed += 1
+          print(f"trimmed {trimmed} projects from sync")
           tree.write(path, xml_declaration=True, encoding="UTF-8")
           print(open(path).read())
           PY
 
-      - name: Sync source (shallow)
+      - name: Sync source (shallow, partial clone)
         run: |
           set -eux
+          mkdir -p "$TMPDIR"
           cd ~/android/lineage
-          repo sync -c --no-tags --optimized-fetch --prune \
-            --force-sync -j"$(nproc)" --fail-fast
-          df -h /; du -sh ~/android/lineage/.repo ~/android/lineage/out 2>/dev/null || true
+          # No --fail-fast + retries: a partial-clone checkout failure
+          # (cuttlefish_vmm, run 49040505232) must not abort the whole
+          # sync; a re-run resumes from what already fetched/checked out.
+          for attempt in 1 2 3; do
+            if repo sync -c --no-tags --optimized-fetch --prune \
+                 --force-sync -j8; then
+              break
+            fi
+            echo "::warning::repo sync attempt $attempt failed"
+            df -h
+            [ "$attempt" = "3" ] && exit 1
+            sleep 30
+          done
+          df -h; du -sh ~/android/lineage/.repo ~/android/lineage 2>/dev/null || true
 
       - name: Post-sync shims (vendor common filename)
         run: |
@@ -334,6 +398,11 @@ jobs:
         run: |
           set -eux
           cd ~/android/lineage
+          # Source is checked out and patched; the git object store only
+          # duplicates it. Reclaim it so out/ fits the build volume.
+          du -sh .repo || true
+          rm -rf .repo/project-objects .repo/projects
+          df -h
           # shellcheck disable=SC1091
           source build/envsetup.sh
           breakfast fogona "$BUILD_TYPE" || lunch "lineage_fogona-${BUILD_TYPE}"
@@ -344,12 +413,12 @@ jobs:
         run: |
           set -eux
           OUT=~/android/lineage/out/target/product/fogona
-          mkdir -p ~/fogona-out
-          cp "$OUT"/lineage-*-UNOFFICIAL-fogona.zip ~/fogona-out/ || \
-            cp "$OUT"/*.zip ~/fogona-out/
+          mkdir -p ~/android/fogona-out
+          cp "$OUT"/lineage-*-UNOFFICIAL-fogona.zip ~/android/fogona-out/ || \
+            cp "$OUT"/*.zip ~/android/fogona-out/
           for img in boot.img init_boot.img vendor_boot.img vbmeta.img \
                      vbmeta_system.img dtbo.img recovery.img super.img; do
-            [ -f "$OUT/$img" ] && cp "$OUT/$img" ~/fogona-out/
+            [ -f "$OUT/$img" ] && cp "$OUT/$img" ~/android/fogona-out/
           done
           # Also package the built kernel as an AnyKernel3 flashable zip
           # (kernel-only: swaps Image in boot, flashes dtbo/vendor_dlkm/
@@ -362,16 +431,16 @@ jobs:
             [ -f "$cand" ] && KIMG="$cand" && break
           done
           if [ -n "$KIMG" ]; then
-            git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git /tmp/AnyKernel3
-            curl -fsSL https://raw.githubusercontent.com/JWEB0689/android-kernel-build/main/scripts/package_anykernel.sh -o /tmp/package_anykernel.sh
+            git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ~/android/tmp/AnyKernel3
+            curl -fsSL https://raw.githubusercontent.com/JWEB0689/android-kernel-build/main/scripts/package_anykernel.sh -o ~/android/tmp/package_anykernel.sh
             VENDOR_DLKM="$OUT/vendor_dlkm.img" SYSTEM_DLKM="$OUT/system_dlkm.img" \
-              bash /tmp/package_anykernel.sh /tmp/AnyKernel3 "$KIMG" fogona 1 \
-              ~/fogona-out/KernelForge-fogona-AnyKernel3.zip "" "$OUT/dtbo.img"
+              bash ~/android/tmp/package_anykernel.sh ~/android/tmp/AnyKernel3 "$KIMG" fogona 1 \
+              ~/android/fogona-out/KernelForge-fogona-AnyKernel3.zip "" "$OUT/dtbo.img"
           else
             echo "::warning::kernel Image not found in out/ — AnyKernel3 zip skipped"
             find "$OUT" -maxdepth 3 -name 'Image*' -o -maxdepth 3 -name 'kernel' | head
           fi
-          cd ~/fogona-out && sha256sum * | tee SHA256SUMS.txt && ls -lh
+          cd ~/android/fogona-out && sha256sum * | tee SHA256SUMS.txt && ls -lh
           {
             echo "### LineageOS fogona ($BRANCH, $BUILD_TYPE)"
             echo ""
@@ -384,7 +453,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lineageos-fogona-${{ inputs.branch }}
-          path: ~/fogona-out/*
+          path: ~/android/fogona-out/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
