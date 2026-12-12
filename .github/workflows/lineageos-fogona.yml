@@ -176,7 +176,7 @@ jobs:
         run: |
           set -eux
           cd ~/android/lineage
-          repo sync -c --depth=1 --no-tags --optimized-fetch --prune \
+          repo sync -c --no-tags --optimized-fetch --prune \
             --force-sync -j"$(nproc)" --fail-fast
           df -h /; du -sh ~/android/lineage/.repo ~/android/lineage/out 2>/dev/null || true
 
@@ -309,7 +309,7 @@ jobs:
           cp "$OUT"/lineage-*-UNOFFICIAL-fogona.zip ~/fogona-out/ || \
             cp "$OUT"/*.zip ~/fogona-out/
           for img in boot.img init_boot.img vendor_boot.img vbmeta.img \
-                     dtbo.img recovery.img; do
+                     vbmeta_system.img dtbo.img recovery.img super.img; do
             [ -f "$OUT/$img" ] && cp "$OUT/$img" ~/fogona-out/
           done
           cd ~/fogona-out && sha256sum * | tee SHA256SUMS.txt && ls -lh
