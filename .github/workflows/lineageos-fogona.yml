@@ -71,22 +71,31 @@ jobs:
       LTO: ${{ inputs.lto }}
       USE_CCACHE: "1"
       CCACHE_DIR: /home/runner/.ccache
-      CCACHE_MAXSIZE: 8G
+      CCACHE_MAXSIZE: 5G
       DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Free disk space + add swap
         run: |
           set -eux
           df -h /
+          # Aggressive: a LineageOS sync + build out/ needs nearly the
+          # whole 145G runner disk (run 49029634169 died mid-sync with
+          # "No space left on device"). Nothing below is used by the
+          # build, which uses the source tree's own prebuilt toolchain.
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
-            /usr/share/swift /usr/local/lib/node_modules 2>/dev/null || true
+            /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift \
+            /usr/local/lib/node_modules /usr/local/share/powershell \
+            /opt/microsoft /usr/share/miniconda /usr/local/julia* \
+            /opt/az /usr/local/lib/azure-cli /usr/lib/google-cloud-sdk \
+            /opt/google /usr/local/go /usr/share/kotlinc \
+            /usr/share/gradle* /usr/share/maven* 2>/dev/null || true
+          sudo apt-get clean || true
           sudo docker image prune -af || true
           swapon --show || true
           # Runner may already have an active /swapfile; add a second one,
           # best-effort — swap helps but must never fail the build.
-          sudo fallocate -l 16G /swapfile2 2>/dev/null || \
-            sudo dd if=/dev/zero of=/swapfile2 bs=1M count=16384 2>/dev/null || true
+          sudo fallocate -l 8G /swapfile2 2>/dev/null || \
+            sudo dd if=/dev/zero of=/swapfile2 bs=1M count=8192 2>/dev/null || true
           sudo chmod 600 /swapfile2 2>/dev/null || true
           sudo mkswap /swapfile2 2>/dev/null || true
           sudo swapon /swapfile2 2>/dev/null || true
@@ -172,6 +181,11 @@ jobs:
                                    "kernel/motorola/sm8550-modules",
                                    "kernel/motorola/sm8550-devicetrees"):
                   root.remove(p)
+          # Shallow-clone local-manifest projects too: repo init
+          # --depth=1 does not cover projects added afterwards, and
+          # full history of the kernel/vendor repos filled the disk.
+          for p in root.findall("project"):
+              p.set("clone-depth", "1")
           tree.write(path, xml_declaration=True, encoding="UTF-8")
           print(open(path).read())
           PY
@@ -182,7 +196,11 @@ jobs:
           cd ~/android/lineage
           repo sync -c --no-tags --optimized-fetch --prune \
             --force-sync -j"$(nproc)" --fail-fast
-          df -h /; du -sh ~/android/lineage/.repo ~/android/lineage/out 2>/dev/null || true
+          df -h /; du -sh ~/android/lineage/.repo 2>/dev/null || true
+          # The build does not need repo metadata; reclaim its disk
+          # (tens of GB of git objects) for out/ before compiling.
+          rm -rf ~/android/lineage/.repo
+          df -h /
 
       - name: Post-sync shims (vendor common filename)
         run: |
