@@ -1,13 +1,27 @@
 {
-    "custom_only": [
-        {
-            "codename": "fogna",
-            "model": "Motorola Moto G Play (2024) XT2413V",
-            "note": "No LineageOS kernel source/device tree verified for fogna as of 2026-12-09. Use the custom profile path with a kernel repo/branch/defconfig you trust; do not flash a kernel built for another codename."
-        }
-    ],
-    "note": "Motorola device profiles for KernelForge. Each profile builds ONLY for its codename, from its own kernel source/defconfig. status=source-verified means repo+branch+defconfig+fragments were verified to exist (2026-12-09, LineageOS lineage-23.2 trees); it does NOT mean compiled or tested on a physical device. Keep in sync with KernelForge-App src/lib/devices.json (the app also fetches this file live with local fallback).",
+    "custom_only": [],
+    "note": "Motorola device profiles for KernelForge. Each profile builds ONLY for its codename, from its own kernel source/defconfig. status=source-verified means repo+branch+defconfig+fragments were verified to exist (2026-12-09, LineageOS lineage-23.2 trees); it does NOT mean compiled or tested on a physical device. Keep in sync with KernelForge-App src/lib/devices.json (the app also fetches this file live with local fallback). fogona (Moto G Play 2024) added 2026-12-12: unofficial LineageOS device tree by naf419 (android_device_motorola_fogona, lineage-24.0); kernel tree is the sm8550-named 5.15 tree containing vendor/ext_config/moto-bengal-fogona.config (verified present). Codename is fogona, not fogna.",
     "profiles": [
+        {
+            "codename": "fogona",
+            "config_fragments": [
+                "vendor/bengal_GKI.config",
+                "vendor/ext_config/moto-bengal.config",
+                "vendor/ext_config/moto-bengal-fogona.config"
+            ],
+            "defconfig": "gki_defconfig",
+            "image": "Image",
+            "kernel_branch": "lineage-24.0",
+            "kernel_repo": "https://github.com/naf419/android_kernel_motorola_sm8550",
+            "kernel_version": "5.15",
+            "kmi": "android13-5.15",
+            "model": "Motorola Moto G Play (2024) XT2413",
+            "slot_device": true,
+            "soc": "Qualcomm SM6225 Snapdragon 680",
+            "status": "source-verified",
+            "susfs_branch": "gki-android13-5.15",
+            "wiki": "https://xdaforums.com/t/rom-fogona-lineageos-24-0-unofficial-for-moto-g-play-2024.4798129/"
+        },
         {
             "codename": "rtwo",
             "config_fragments": [
