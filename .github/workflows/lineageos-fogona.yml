@@ -107,7 +107,7 @@ jobs:
         with:
           root-reserve-mb: 512
           temp-reserve-mb: 100
-          swap-size-mb: 6144
+          swap-size-mb: 4096
           build-mount-path: /home/runner/android
           remove-dotnet: "true"
           remove-android: "true"
@@ -134,7 +134,7 @@ jobs:
           mkdir -p ~/android/lineage
           cd ~/android/lineage
           repo init -u https://github.com/LineageOS/android.git \
-            -b "$BRANCH" --git-lfs --depth=1 --no-clone-bundle
+            -b "$BRANCH" --git-lfs --depth=1 --no-clone-bundle --partial-clone --clone-filter=blob:limit=1M
           mkdir -p .repo/local_manifests
           curl -fsSL "https://raw.githubusercontent.com/naf419/fogona_local_manifests/${BRANCH}/fogona.xml" \
             -o .repo/local_manifests/fogona.xml
