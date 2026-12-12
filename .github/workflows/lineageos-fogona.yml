@@ -70,36 +70,26 @@ jobs:
       BBR: ${{ inputs.bbr }}
       LTO: ${{ inputs.lto }}
       USE_CCACHE: "1"
-      CCACHE_DIR: /home/runner/.ccache
+      CCACHE_DIR: /home/runner/android/.ccache
       CCACHE_MAXSIZE: 5G
       DEBIAN_FRONTEND: noninteractive
     steps:
-      - name: Free disk space + add swap
-        run: |
-          set -eux
-          df -h /
-          # Aggressive: a LineageOS sync + build out/ needs nearly the
-          # whole 145G runner disk (run 49029634169 died mid-sync with
-          # "No space left on device"). Nothing below is used by the
-          # build, which uses the source tree's own prebuilt toolchain.
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
-            /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift \
-            /usr/local/lib/node_modules /usr/local/share/powershell \
-            /opt/microsoft /usr/share/miniconda /usr/local/julia* \
-            /opt/az /usr/local/lib/azure-cli /usr/lib/google-cloud-sdk \
-            /opt/google /usr/local/go /usr/share/kotlinc \
-            /usr/share/gradle* /usr/share/maven* 2>/dev/null || true
-          sudo apt-get clean || true
-          sudo docker image prune -af || true
-          swapon --show || true
-          # Runner may already have an active /swapfile; add a second one,
-          # best-effort — swap helps but must never fail the build.
-          sudo fallocate -l 8G /swapfile2 2>/dev/null || \
-            sudo dd if=/dev/zero of=/swapfile2 bs=1M count=8192 2>/dev/null || true
-          sudo chmod 600 /swapfile2 2>/dev/null || true
-          sudo mkswap /swapfile2 2>/dev/null || true
-          sudo swapon /swapfile2 2>/dev/null || true
-          free -h; df -h /
+      - name: Maximize build space
+        uses: easimon/maximize-build-space@v10
+        with:
+          root-reserve-mb: 8192
+          temp-reserve-mb: 100
+          swap-size-mb: 12288
+          build-mount-path: /home/runner/android
+          remove-dotnet: "true"
+          remove-android: "true"
+          remove-haskell: "true"
+          remove-codeql: "true"
+          remove-docker-images: "true"
+          remove-large-packages: "true"
+
+      - name: Show disk + memory
+        run: df -h; free -h; swapon --show || true
 
       - name: Install build dependencies
         run: |
@@ -124,7 +114,7 @@ jobs:
       - name: Restore ccache
         uses: actions/cache@v4
         with:
-          path: /home/runner/.ccache
+          path: /home/runner/android/.ccache
           key: lineage-fogona-ccache-${{ inputs.branch }}-${{ github.run_id }}
           restore-keys: |
             lineage-fogona-ccache-${{ inputs.branch }}-
@@ -181,11 +171,6 @@ jobs:
                                    "kernel/motorola/sm8550-modules",
                                    "kernel/motorola/sm8550-devicetrees"):
                   root.remove(p)
-          # Shallow-clone local-manifest projects too: repo init
-          # --depth=1 does not cover projects added afterwards, and
-          # full history of the kernel/vendor repos filled the disk.
-          for p in root.findall("project"):
-              p.set("clone-depth", "1")
           tree.write(path, xml_declaration=True, encoding="UTF-8")
           print(open(path).read())
           PY
@@ -196,11 +181,7 @@ jobs:
           cd ~/android/lineage
           repo sync -c --no-tags --optimized-fetch --prune \
             --force-sync -j"$(nproc)" --fail-fast
-          df -h /; du -sh ~/android/lineage/.repo 2>/dev/null || true
-          # The build does not need repo metadata; reclaim its disk
-          # (tens of GB of git objects) for out/ before compiling.
-          rm -rf ~/android/lineage/.repo
-          df -h /
+          df -h /; du -sh ~/android/lineage/.repo ~/android/lineage/out 2>/dev/null || true
 
       - name: Post-sync shims (vendor common filename)
         run: |
@@ -221,13 +202,21 @@ jobs:
           set -euo pipefail
           KDIR=~/android/lineage/kernel/motorola/sm6225-5.15
           cd "$KDIR"
-          KSU_TAG=v3.3.1
+          KSU_TAG=v3.3.2
           SUSFS_BRANCH=gki-android13-5.15
 
           apply_patch() {
             local patch_file="$1" dir="${2:-$KDIR}"
             echo "Applying $(basename "$patch_file") in $dir"
             if ! (cd "$dir" && patch -p1 --forward < "$patch_file"); then
+              REJS=$(find "$dir" -name '*.rej' | sort)
+              if [ "$REJS" = "$dir/kernel/policy/allowlist.c.rej" ] && \
+                 ! grep -q 'ksu_is_manager_appid_valid' "$dir/kernel/policy/allowlist.c"; then
+                echo "NOTE: allowlist.c manager-check hunk already upstream; accepting"
+                rm -f "$dir/kernel/policy/allowlist.c.rej"
+                find "$dir" -name '*.orig' -delete
+                return 0
+              fi
               echo "ERROR: patch failed: $patch_file" >&2
               find "$dir" -name '*.rej' -print -exec head -80 {} \; >&2 || true
               exit 1
