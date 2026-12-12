@@ -74,23 +74,6 @@ jobs:
       CCACHE_MAXSIZE: 5G
       DEBIAN_FRONTEND: noninteractive
     steps:
-      - name: Maximize build space
-        uses: easimon/maximize-build-space@v10
-        with:
-          root-reserve-mb: 8192
-          temp-reserve-mb: 100
-          swap-size-mb: 12288
-          build-mount-path: /home/runner/android
-          remove-dotnet: "true"
-          remove-android: "true"
-          remove-haskell: "true"
-          remove-codeql: "true"
-          remove-docker-images: "true"
-          remove-large-packages: "true"
-
-      - name: Show disk + memory
-        run: df -h; free -h; swapon --show || true
-
       - name: Install build dependencies
         run: |
           set -eux
@@ -110,6 +93,23 @@ jobs:
           git config --global user.name "KernelForge CI"
           git config --global color.ui false
           echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Maximize build space
+        uses: easimon/maximize-build-space@v10
+        with:
+          root-reserve-mb: 2048
+          temp-reserve-mb: 100
+          swap-size-mb: 12288
+          build-mount-path: /home/runner/android
+          remove-dotnet: "true"
+          remove-android: "true"
+          remove-haskell: "true"
+          remove-codeql: "true"
+          remove-docker-images: "true"
+          remove-large-packages: "true"
+
+      - name: Show disk + memory
+        run: df -h; free -h; swapon --show || true
 
       - name: Restore ccache
         uses: actions/cache@v4
@@ -210,9 +210,21 @@ jobs:
             echo "Applying $(basename "$patch_file") in $dir"
             if ! (cd "$dir" && patch -p1 --forward < "$patch_file"); then
               REJS=$(find "$dir" -name '*.rej' | sort)
-              if [ "$REJS" = "$dir/kernel/policy/allowlist.c.rej" ] && \
-                 ! grep -q 'ksu_is_manager_appid_valid' "$dir/kernel/policy/allowlist.c"; then
-                echo "NOTE: allowlist.c manager-check hunk already upstream; accepting"
+              if [ "$REJS" = "$dir/kernel/policy/allowlist.c.rej" ]; then
+                echo "NOTE: applying allowlist.c manager-check removal manually"
+                python3 - "$dir/kernel/policy/allowlist.c" <<'PYEOF'
+          import sys
+          p=sys.argv[1]; s=open(p).read()
+          i=s.index('bool ksu_uid_should_umount')
+          j=s.index('#ifdef CONFIG_KSU_DISABLE_POLICY', i)
+          seg=s[i:j].replace("""    if (likely(ksu_is_manager_appid_valid()) && unlikely(ksu_get_manager_appid() == uid % PER_USER_RANGE)) {
+              // we should not umount on manager!
+              return false;
+          }
+          ""","")
+          assert 'ksu_is_manager_appid_valid' not in seg
+          open(p,'w').write(s[:i]+seg+s[j:])
+          PYEOF
                 rm -f "$dir/kernel/policy/allowlist.c.rej"
                 find "$dir" -name '*.orig' -delete
                 return 0
