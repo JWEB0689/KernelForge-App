@@ -213,6 +213,14 @@ jobs:
               if [ "$REJS" = "$dir/kernel/policy/allowlist.c.rej" ]; then
                 echo "NOTE: applying allowlist.c manager-check removal manually"
                 python3 - "$dir/kernel/policy/allowlist.c" <<'PYEOF'
+          import sys, re
+          p=sys.argv[1]; s=open(p).read()
+          i=s.index('bool ksu_uid_should_umount')
+          j=s.index('#ifdef CONFIG_KSU_DISABLE_POLICY', i)
+          seg=re.sub(r"\s*if \(likely\(ksu_is_manager_appid_valid\(\)\).*?return false;\s*\}", "", s[i:j], flags=re.S)
+          assert 'ksu_is_manager_appid_valid' not in seg
+          open(p,'w').write(s[:i]+seg+s[j:])
+          PYEOF'
           import sys
           p=sys.argv[1]; s=open(p).read()
           i=s.index('bool ksu_uid_should_umount')
