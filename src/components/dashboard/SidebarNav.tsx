@@ -1,4 +1,4 @@
-import { LayoutDashboard, Cpu, ShieldCheck, Terminal, Bot, Settings, FolderCode, PackageSearch } from 'lucide-react';
+import { LayoutDashboard, Cpu, ShieldCheck, Terminal, Bot, Settings, FolderCode, PackageSearch, Smartphone } from 'lucide-react';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 
 const navItems = [
@@ -7,6 +7,7 @@ const navItems = [
   { title: "Kernel Patching", icon: ShieldCheck, id: "patching" },
   { title: "Build Run", icon: Terminal, id: "logs" },
   { title: "Downloads", icon: PackageSearch, id: "flashable" },
+  { title: "LineageOS fogona", icon: Smartphone, id: "lineage" },
   { title: "Built-in Links", icon: Bot, id: "links" },
 ];
 
