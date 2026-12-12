@@ -82,10 +82,14 @@ jobs:
             /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
             /usr/share/swift /usr/local/lib/node_modules 2>/dev/null || true
           sudo docker image prune -af || true
-          sudo fallocate -l 16G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=16384
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          swapon --show || true
+          # Runner may already have an active /swapfile; add a second one,
+          # best-effort — swap helps but must never fail the build.
+          sudo fallocate -l 16G /swapfile2 2>/dev/null || \
+            sudo dd if=/dev/zero of=/swapfile2 bs=1M count=16384 2>/dev/null || true
+          sudo chmod 600 /swapfile2 2>/dev/null || true
+          sudo mkswap /swapfile2 2>/dev/null || true
+          sudo swapon /swapfile2 2>/dev/null || true
           free -h; df -h /
 
       - name: Install build dependencies
