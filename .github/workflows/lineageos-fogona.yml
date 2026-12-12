@@ -1,0 +1,343 @@
+name: Build LineageOS (fogona)
+
+# LineageOS for Motorola Moto G Play 2024 (fogona, XT2413) from naf419's
+# unofficial device tree, with KernelSU + SUSFS + BBR + LTO Thin baked into
+# the kernel by default. Manual trigger only: Actions tab ->
+# "Build LineageOS (fogona)" -> Run workflow. A full ROM build takes hours
+# and bills GitHub Actions minutes the whole time.
+#
+# Upstream local manifest (naf419/fogona_local_manifests) is patched in-job:
+# two projects in it 404 (android_device_sm6225-4.19-common,
+# android_device_sm8250-5.15-common) and it predates the current tree layout
+# (kernel at kernel/motorola/sm6225-5.15, common at
+# device/motorola/sm6225-5.15-common). Every replacement below was verified
+# to exist on the lineage-24.0 branch on 2026-12-12.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "LineageOS branch"
+        type: choice
+        required: true
+        default: lineage-24.0
+        options: [lineage-24.0, lineage-23.2]
+      build_type:
+        description: "Build type"
+        type: choice
+        required: true
+        default: userdebug
+        options: [userdebug, user, eng]
+      kernelsu:
+        description: "Integrate KernelSU (official, pinned) into the kernel"
+        type: boolean
+        required: true
+        default: true
+      susfs:
+        description: "Integrate SUSFS (susfs4ksu gki-android13-5.15; requires KernelSU)"
+        type: boolean
+        required: true
+        default: true
+      bbr:
+        description: "TCP BBR as default congestion control"
+        type: boolean
+        required: true
+        default: true
+      lto:
+        description: "Clang LTO optimization"
+        type: choice
+        required: true
+        default: thin
+        options: [thin, full, none]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lineageos-fogona
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: LineageOS fogona (${{ inputs.branch }}, ${{ inputs.build_type }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      BRANCH: ${{ inputs.branch }}
+      BUILD_TYPE: ${{ inputs.build_type }}
+      KERNELSU: ${{ inputs.kernelsu }}
+      SUSFS: ${{ inputs.susfs }}
+      BBR: ${{ inputs.bbr }}
+      LTO: ${{ inputs.lto }}
+      USE_CCACHE: "1"
+      CCACHE_DIR: /home/runner/.ccache
+      CCACHE_MAXSIZE: 8G
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Free disk space + add swap
+        run: |
+          set -eux
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/share/swift /usr/local/lib/node_modules 2>/dev/null || true
+          sudo docker image prune -af || true
+          sudo fallocate -l 16G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=16384
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h; df -h /
+
+      - name: Install build dependencies
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl erofs-utils flex \
+            g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick \
+            kmod lib32readline-dev lib32z1-dev libdw-dev libelf-dev \
+            libgnutls28-dev liblz4-tool libncurses-dev libsdl1.2-dev \
+            libssl-dev libxml2 libxml2-utils lzop pngcrush protobuf-compiler \
+            python3-protobuf python-is-python3 rsync schedtool squashfs-tools \
+            unzip xsltproc xxd zip zlib1g-dev
+          mkdir -p ~/bin
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
+          chmod +x ~/bin/repo
+          git config --global user.email "kernelforge@users.noreply.github.com"
+          git config --global user.name "KernelForge CI"
+          git config --global color.ui false
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.ccache
+          key: lineage-fogona-ccache-${{ inputs.branch }}-${{ github.run_id }}
+          restore-keys: |
+            lineage-fogona-ccache-${{ inputs.branch }}-
+            lineage-fogona-ccache-
+
+      - name: Init LineageOS source + fogona local manifest (patched)
+        run: |
+          set -eux
+          mkdir -p ~/android/lineage
+          cd ~/android/lineage
+          repo init -u https://github.com/LineageOS/android.git \
+            -b "$BRANCH" --git-lfs --depth=1 --no-clone-bundle
+          mkdir -p .repo/local_manifests
+          curl -fsSL "https://raw.githubusercontent.com/naf419/fogona_local_manifests/${BRANCH}/fogona.xml" \
+            -o .repo/local_manifests/fogona.xml
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          branch = os.environ["BRANCH"]
+          path = ".repo/local_manifests/fogona.xml"
+          tree = ET.parse(path); root = tree.getroot()
+          # Projects that 404 upstream (verified 2026-12-12): drop them.
+          drop_names = {"android_device_sm6225-4.19-common",
+                        "android_device_sm8250-5.15-common"}
+          for p in list(root.findall("project")):
+              if p.get("name") in drop_names:
+                  root.remove(p)
+          def set_project(path_, name, remote=None, revision=None):
+              for p in root.findall("project"):
+                  if p.get("path") == path_:
+                      p.set("name", name)
+                      if remote: p.set("remote", remote)
+                      if revision: p.set("revision", revision)
+                      return
+              attrs = {"path": path_, "name": name}
+              if remote: attrs["remote"] = remote
+              if revision: attrs["revision"] = revision
+              root.append(ET.Element("project", attrs))
+          # Current tree layout (device tree includes sm6225-5.15-common,
+          # TARGET_KERNEL_SOURCE=kernel/motorola/sm6225-5.15):
+          set_project("device/motorola/sm6225-5.15-common",
+                      "android_device_motorola_sm6225-5.15-common", "naf", branch)
+          set_project("vendor/motorola/sm6225-5.15-common",
+                      "TheMuppets/proprietary_vendor_motorola_sm6225-common",
+                      "github", branch)
+          set_project("kernel/motorola/sm6225-5.15",
+                      "android_kernel_motorola_sm8550", "naf", branch)
+          set_project("kernel/motorola/sm6225-5.15-modules",
+                      "android_kernel_motorola_sm6225-5.15-modules", "naf", branch)
+          set_project("kernel/motorola/sm6225-5.15-devicetrees",
+                      "android_kernel_motorola_sm6225-5.15-devicetrees", "naf", branch)
+          # Old kernel paths from the upstream manifest would collide/duplicate:
+          for p in list(root.findall("project")):
+              if p.get("path") in ("kernel/motorola/sm8550",
+                                   "kernel/motorola/sm8550-modules",
+                                   "kernel/motorola/sm8550-devicetrees"):
+                  root.remove(p)
+          tree.write(path, xml_declaration=True, encoding="UTF-8")
+          print(open(path).read())
+          PY
+
+      - name: Sync source (shallow)
+        run: |
+          set -eux
+          cd ~/android/lineage
+          repo sync -c --depth=1 --no-tags --optimized-fetch --prune \
+            --force-sync -j"$(nproc)" --fail-fast
+          df -h /; du -sh ~/android/lineage/.repo ~/android/lineage/out 2>/dev/null || true
+
+      - name: Post-sync shims (vendor common filename)
+        run: |
+          set -eux
+          cd ~/android/lineage
+          # common.mk inherits sm6225-5.15-common-vendor.mk; TheMuppets ships
+          # it as sm6225-common-vendor.mk. Bridge the name, don't edit blobs.
+          V=vendor/motorola/sm6225-5.15-common
+          if [ -f "$V/sm6225-common-vendor.mk" ] && [ ! -f "$V/sm6225-5.15-common-vendor.mk" ]; then
+            cp "$V/sm6225-common-vendor.mk" "$V/sm6225-5.15-common-vendor.mk"
+          fi
+          ls device/motorola/fogona vendor/motorola/fogona \
+             device/motorola/sm6225-5.15-common kernel/motorola/sm6225-5.15 | head -40
+
+      - name: Integrate KernelSU + SUSFS + BBR + LTO into kernel
+        if: inputs.kernelsu || inputs.susfs || inputs.bbr || inputs.lto != 'none'
+        run: |
+          set -euo pipefail
+          KDIR=~/android/lineage/kernel/motorola/sm6225-5.15
+          cd "$KDIR"
+          KSU_TAG=v3.3.1
+          SUSFS_BRANCH=gki-android13-5.15
+
+          apply_patch() {
+            local patch_file="$1" dir="${2:-$KDIR}"
+            echo "Applying $(basename "$patch_file") in $dir"
+            if ! (cd "$dir" && patch -p1 --forward < "$patch_file"); then
+              echo "ERROR: patch failed: $patch_file" >&2
+              find "$dir" -name '*.rej' -print -exec head -80 {} \; >&2 || true
+              exit 1
+            fi
+            if find "$dir" -name '*.rej' | grep -q .; then
+              echo "ERROR: patch rejects after $patch_file" >&2
+              find "$dir" -name '*.rej' -print -exec head -80 {} \; >&2
+              exit 1
+            fi
+          }
+
+          if [ "$KERNELSU" = "true" ]; then
+            git clone --depth 1 --branch "$KSU_TAG" \
+              https://github.com/tiann/KernelSU.git KernelSU
+            ln -sfn ../KernelSU/kernel drivers/kernelsu
+            grep -q 'kernelsu' drivers/Makefile || \
+              echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+            grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || \
+              sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+            echo "KernelSU $KSU_TAG integrated"
+          fi
+
+          if [ "$SUSFS" = "true" ]; then
+            [ "$KERNELSU" = "true" ] || { echo "ERROR: SUSFS requires KernelSU" >&2; exit 1; }
+            git clone --depth 1 --branch "$SUSFS_BRANCH" \
+              https://gitlab.com/simonpunk/susfs4ksu.git ../susfs4ksu
+            SUSFS_PATCH=$(ls ../susfs4ksu/kernel_patches/50_add_susfs_in_*.patch)
+            [ "$(echo "$SUSFS_PATCH" | wc -l)" = "1" ] || \
+              { echo "ERROR: expected one SUSFS kernel patch, got: $SUSFS_PATCH" >&2; exit 1; }
+            cp -r ../susfs4ksu/kernel_patches/fs/* fs/
+            cp -r ../susfs4ksu/kernel_patches/include/* include/
+            apply_patch "$(realpath "$SUSFS_PATCH")"
+            if [ -f ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch ]; then
+              apply_patch "$(realpath ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch)" "$KDIR/KernelSU"
+            fi
+            echo "SUSFS ($SUSFS_BRANCH) integrated"
+          fi
+
+          # Config fragment, applied last via TARGET_KERNEL_CONFIG.
+          FRAG=arch/arm64/configs/vendor/ext_config/moto-bengal-fogona-kernelforge.config
+          : > "$FRAG"
+          if [ "$KERNELSU" = "true" ]; then
+            cat >> "$FRAG" <<'CFG'
+          CONFIG_KSU=y
+          CONFIG_KPROBES=y
+          CONFIG_HAVE_KPROBES=y
+          CONFIG_KPROBE_EVENTS=y
+          CFG
+          fi
+          if [ "$SUSFS" = "true" ]; then
+            cat >> "$FRAG" <<'CFG'
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
+          CFG
+          fi
+          if [ "$BBR" = "true" ]; then
+            cat >> "$FRAG" <<'CFG'
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_BBR=y
+          CONFIG_DEFAULT_TCP_CONG="bbr"
+          CFG
+          fi
+          case "$LTO" in
+            thin) printf '%s\n' 'CONFIG_LTO_CLANG_THIN=y' '# CONFIG_LTO_NONE is not set' >> "$FRAG" ;;
+            full) printf '%s\n' 'CONFIG_LTO_CLANG_FULL=y' '# CONFIG_LTO_NONE is not set' >> "$FRAG" ;;
+          esac
+          echo "--- KernelForge config fragment ---"; cat "$FRAG"
+          BOARD=~/android/lineage/device/motorola/fogona/BoardConfig.mk
+          grep -q 'moto-bengal-fogona-kernelforge' "$BOARD" || \
+            echo 'TARGET_KERNEL_CONFIG += vendor/ext_config/moto-bengal-fogona-kernelforge.config' >> "$BOARD"
+          grep TARGET_KERNEL_CONFIG "$BOARD" \
+            ~/android/lineage/device/motorola/sm6225-5.15-common/BoardConfigCommon.mk
+
+      - name: Build LineageOS for fogona
+        run: |
+          set -eux
+          cd ~/android/lineage
+          # shellcheck disable=SC1091
+          source build/envsetup.sh
+          breakfast fogona "$BUILD_TYPE" || lunch "lineage_fogona-${BUILD_TYPE}"
+          mka bacon -j"$(nproc)"
+          df -h /; ccache -s || true
+
+      - name: Collect flashable images + ROM zip
+        run: |
+          set -eux
+          OUT=~/android/lineage/out/target/product/fogona
+          mkdir -p ~/fogona-out
+          cp "$OUT"/lineage-*-UNOFFICIAL-fogona.zip ~/fogona-out/ || \
+            cp "$OUT"/*.zip ~/fogona-out/
+          for img in boot.img init_boot.img vendor_boot.img vbmeta.img \
+                     dtbo.img recovery.img; do
+            [ -f "$OUT/$img" ] && cp "$OUT/$img" ~/fogona-out/
+          done
+          cd ~/fogona-out && sha256sum * | tee SHA256SUMS.txt && ls -lh
+          {
+            echo "### LineageOS fogona ($BRANCH, $BUILD_TYPE)"
+            echo ""
+            echo "- KernelSU: $KERNELSU · SUSFS: $SUSFS · BBR: $BBR · LTO: $LTO"
+            echo "- Install: fastboot flash boot/init_boot/vendor_boot/vbmeta/dtbo/recovery, reboot to recovery, factory reset, adb sideload the zip."
+            echo "- Bootloader must be unlocked (unlocking wipes the phone). Flash fogona builds only on fogona (XT2413)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload LineageOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineageos-fogona-${{ inputs.branch }}
+          path: ~/fogona-out/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload patch rejects on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineageos-fogona-failure-logs
+          path: |
+            ~/android/lineage/kernel/motorola/sm6225-5.15/**/*.rej
+            ~/android/lineage/out/error.log
+            ~/android/lineage/out/soong.log
+          if-no-files-found: ignore
+          retention-days: 7
