@@ -183,6 +183,36 @@ export default function KernelForgeDashboard() {
               </CardContent></Card>
             )}
 
+
+            {activeTab === "dashboard" && (
+              <Card className="border-primary/40">
+                <CardHeader>
+                  <CardTitle className="font-headline flex items-center gap-2">
+                    <Smartphone className="h-5 w-5 text-primary" /> Build LineageOS for this phone
+                  </CardTitle>
+                  <CardDescription>
+                    Moto G Play 2024 (fogona) — full OS build with KernelSU + SUSFS + BBR +
+                    LTO Thin. Produces the flashable zip + boot/super/vbmeta/dtbo/recovery
+                    images as a GitHub artifact. Takes hours; status stays live here and in
+                    the LineageOS tab.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex flex-wrap items-center gap-3 text-sm">
+                  <Button onClick={startLineage} disabled={busy} className="bg-primary text-primary-foreground">
+                    <Play className="h-4 w-4 mr-2" /> {token ? "Build OS images for fogona" : "Open GitHub to build OS"}
+                  </Button>
+                  <span className="text-muted-foreground">
+                    {lineageRun
+                      ? `Latest OS run: ${lineageRun.status}${lineageRun.conclusion ? ` · ${lineageRun.conclusion}` : ""}`
+                      : "No OS runs yet."}
+                  </span>
+                  <Button variant="outline" size="sm" onClick={() => setActiveTab("lineage")}>
+                    Install steps + artifacts
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
+
             {activeTab === "dashboard" && (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <Card className="md:col-span-2 border-border/50">
