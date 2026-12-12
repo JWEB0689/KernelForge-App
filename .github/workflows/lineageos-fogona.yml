@@ -71,7 +71,7 @@ jobs:
       LTO: ${{ inputs.lto }}
       USE_CCACHE: "1"
       CCACHE_DIR: /home/runner/android/.ccache
-      CCACHE_MAXSIZE: 5G
+      CCACHE_MAXSIZE: 2G
       DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Install build dependencies
@@ -94,12 +94,20 @@ jobs:
           git config --global color.ui false
           echo "$HOME/bin" >> "$GITHUB_PATH"
 
+      - name: Remove more preinstalled toolchains
+        run: |
+          sudo rm -rf /opt/hostedtoolcache /usr/share/swift /opt/microsoft \
+            /usr/local/share/powershell /opt/az /usr/lib/jvm /opt/google \
+            /usr/local/go /usr/local/julia* /opt/rust /home/runner/.rustup \
+            /home/runner/.cargo /usr/local/lib/node_modules 2>/dev/null || true
+          df -h /
+
       - name: Maximize build space
         uses: easimon/maximize-build-space@v10
         with:
-          root-reserve-mb: 2048
+          root-reserve-mb: 512
           temp-reserve-mb: 100
-          swap-size-mb: 12288
+          swap-size-mb: 6144
           build-mount-path: /home/runner/android
           remove-dotnet: "true"
           remove-android: "true"
