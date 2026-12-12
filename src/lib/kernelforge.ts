@@ -1,6 +1,18 @@
 // KernelForge core: Motorola device profiles + real GitHub Actions builds.
 // No simulation anywhere: status, logs and downloads come from GitHub.
+import { Capacitor } from "@capacitor/core";
+import { Browser } from "@capacitor/browser";
+import { Directory, Filesystem } from "@capacitor/filesystem";
 import catalog from "./devices.json";
+
+/** Open a link in the system browser on Android (never trap the WebView). */
+export async function openExternal(url: string): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    await Browser.open({ url });
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
 
 export interface DeviceProfile {
   codename: string;
@@ -151,17 +163,72 @@ export async function runArtifacts(runId: number, token?: string): Promise<Artif
   return (data.artifacts ?? []) as Artifact[];
 }
 
-/** Artifact download needs auth; fetch as blob with the user's token. */
-export async function downloadArtifact(artifact: Artifact, token: string): Promise<void> {
+/**
+ * Artifact download needs auth; fetch with the user's token.
+ * On Android, an <a download> blob click does nothing in the WebView, so
+ * save through the Filesystem plugin into Documents/KernelForge instead.
+ * Returns where the file landed (native path or "browser download").
+ */
+export async function downloadArtifact(artifact: Artifact, token: string): Promise<string> {
   const res = await fetch(artifact.archive_download_url, { headers: headers(token) });
   if (!res.ok) throw new Error(`Artifact download failed (${res.status})`);
   const blob = await res.blob();
+  const filename = `${artifact.name}.zip`;
+  if (Capacitor.isNativePlatform()) {
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    const CHUNK = 0x8000;
+    for (let i = 0; i < buf.length; i += CHUNK) {
+      binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
+    }
+    const written = await Filesystem.writeFile({
+      path: `KernelForge/${filename}`,
+      data: btoa(binary),
+      directory: Directory.Documents,
+      recursive: true,
+    });
+    return written.uri;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${artifact.name}.zip`;
+  a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return filename;
+}
+
+// ---- LineageOS for fogona (Moto G Play 2024) ----
+// Built by the lineageos-fogona.yml workflow in this app's own repo from
+// naf419's unofficial device tree. Full ROM zip + boot images come back as
+// workflow artifacts; flashing is fastboot + recovery sideload (see tab).
+export const LINEAGE_WORKFLOW_FILE = "lineageos-fogona.yml";
+export const LINEAGE_WORKFLOW_URL = `https://github.com/${APP_REPO}/actions/workflows/${LINEAGE_WORKFLOW_FILE}`;
+export const APK_WORKFLOW_URL = `https://github.com/${APP_REPO}/actions/workflows/android-build.yml`;
+
+export async function dispatchLineage(token: string, branch = "lineage-24.0"): Promise<void> {
+  const res = await fetch(
+    `${API}/repos/${APP_REPO}/actions/workflows/${LINEAGE_WORKFLOW_FILE}/dispatches`,
+    {
+      method: "POST",
+      headers: { ...headers(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: "main", inputs: { branch, build_type: "userdebug", kernelsu: true, susfs: true, bbr: true, lto: "thin" } }),
+    },
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`LineageOS dispatch failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+}
+
+export async function latestLineageRun(token?: string): Promise<WorkflowRun | null> {
+  const res = await fetch(
+    `${API}/repos/${APP_REPO}/actions/workflows/${LINEAGE_WORKFLOW_FILE}/runs?per_page=1`,
+    { headers: headers(token), cache: "no-store" },
+  );
+  if (!res.ok) throw new Error(`LineageOS run lookup failed (${res.status})`);
+  const data = await res.json();
+  return (data.workflow_runs?.[0] as WorkflowRun) ?? null;
 }
 
 export const LINKS: { label: string; url: string; note: string }[] = [
@@ -174,4 +241,7 @@ export const LINKS: { label: string; url: string; note: string }[] = [
   { label: "SUSFS (simonpunk)", url: "https://gitlab.com/simonpunk/susfs4ksu", note: "Root-hiding patches, per-KMI branches" },
   { label: "NoMount (maxsteeel)", url: "https://github.com/maxsteeel/nomount", note: "VFS path redirection" },
   { label: "LineageOS devices", url: "https://wiki.lineageos.org/devices/", note: "Per-device wiki + install guides" },
+  { label: "LineageOS fogona workflow", url: LINEAGE_WORKFLOW_URL, note: "Build LineageOS for Moto G Play 2024 (fogona) — Run workflow" },
+  { label: "Android APK workflow", url: APK_WORKFLOW_URL, note: "Build this app's APK — Run workflow, pick debug/release" },
+  { label: "fogona LineageOS (XDA, unofficial)", url: "https://xdaforums.com/t/rom-fogona-lineageos-24-0-unofficial-for-moto-g-play-2024.4798129/", note: "Device tree source + install steps by naf419" },
 ];
