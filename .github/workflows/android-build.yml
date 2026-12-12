@@ -1,67 +1,131 @@
-name: Build ARM64 APK
+name: Build Android APK
 
-on
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
+# Manual trigger: Actions tab -> "Build Android APK" -> Run workflow.
+# Also builds on pushes to main. Debug APK installs as-is; release APK is
+# signed with KEYSTORE_* secrets when set, otherwise an ephemeral CI key
+# (installable, but a later build signed with a different key won't update
+# over it — uninstall first, or set the secrets for a stable key).
+
+on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: "APK variant to build"
+        type: choice
+        required: true
+        default: debug
+        options: [debug, release]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build:
+  build-apk:
+    name: Build KernelForge APK (${{ inputs.variant || 'debug' }})
     runs-on: ubuntu-latest
-
+    timeout-minutes: 60
+    env:
+      VARIANT: ${{ inputs.variant || 'debug' }}
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-    - name: Set up JDK 21
-      uses: actions/setup-java@v4
-      with:
-        distribution: 'temurin'
-        java-version: '21'
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
 
-    - name: Set up Android SDK
-      uses: android-actions/setup-android@v3
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
 
-    - name: Install dependencies (Node)
-      uses: actions/setup-node@v4
-      with:
-        node-version: '20'
-        cache: 'npm'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
 
-    - run: npm ci
-    - run: npx cap sync
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
 
-    - name: Generate signing keystore
-      env:
-        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      run: |
-        EFFECTIVE_KEYSTORE_PASSWORD="${KEYSTORE_PASSWORD:-defaultkeystorepassword}"
-        EFFECTIVE_KEY_PASSWORD="${KEY_PASSWORD:-${KEYSTORE_PASSWORD:-defaultkeypassword}}"
-        if [ -z "$EFFECTIVE_KEY_PASSWORD" ] || [ ${#EFFECTIVE_KEY_PASSWORD} -lt 6 ]; then
-          EFFECTIVE_KEY_PASSWORD="defaultkeypassword"
-        fi
-        if [ -z "$EFFECTIVE_KEYSTORE_PASSWORD" ] || [ ${#EFFECTIVE_KEYSTORE_PASSWORD} -lt 6 ]; then
-          EFFECTIVE_KEYSTORE_PASSWORD="defaultkeystorepassword"
-        fi
-        echo "::add-mask::$EFFECTIVE_KEY_PASSWORD"
-        echo "::add-mask::$EFFECTIVE_KEYSTORE_PASSWORD"
-        echo "EFFECTIVE_KEY_PASSWORD=$EFFECTIVE_KEY_PASSWORD" >> "$GITHUB_ENV"
-        echo "EFFECTIVE_KEYSTORE_PASSWORD=$EFFECTIVE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-        keytool -genkey -v \
-          -keystore keystore.jks \
-          -alias "${KEY_ALIAS:-kernelcrafter}" \
-          -keyalg RSA \
-          -keysize 2048 \
-          -validity 10000 \
-          -storepass "$EFFECTIVE_KEYSTORE_PASSWORD" \
-          -keypass "$EFFECTIVE_KEY_PASSWORD" \
-          -dname "CN=KernelCrafter, OU=App, O=KernelCrafter, L=Unknown, ST=Unknown, C=US"
+      - name: Build web app (static export for Capacitor)
+        run: npm run build
 
-    - name: Build Android APK (ARM64)
-      run: |
-        cd android
-        chmod +x gradlew
-        ./assembleRelease || ./gradlew assembleDebug
+      - name: Add + sync Capacitor Android
+        run: |
+          if [ ! -d android ]; then npx cap add android; fi
+          npx cap sync android
+
+      - name: Build APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          if [ "$VARIANT" = "release" ]; then
+            ./gradlew assembleRelease --stacktrace
+          else
+            ./gradlew assembleDebug --stacktrace
+          fi
+
+      - name: Sign + verify APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          if [ "$VARIANT" = "release" ]; then
+            UNSIGNED=$(find android/app/build/outputs/apk/release -name "*.apk" | head -1)
+            ALIAS="${KEY_ALIAS:-kernelforge}"
+            STOREPASS="${KEYSTORE_PASSWORD:-}"
+            KEYPASS="${KEY_PASSWORD:-$STOREPASS}"
+            if [ ${#STOREPASS} -lt 6 ]; then
+              echo "::warning::KEYSTORE_PASSWORD secret not set (or <6 chars) — signing release with an ephemeral CI key. Set KEYSTORE_PASSWORD/KEY_PASSWORD/KEY_ALIAS secrets for a stable signing key."
+              STOREPASS="kernelforge-ci"
+              KEYPASS="kernelforge-ci"
+            fi
+            keytool -genkeypair -v -keystore dist/keystore.jks -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STOREPASS" -keypass "$KEYPASS" \
+              -dname "CN=KernelForge, OU=App, O=KernelForge, L=Unknown, ST=Unknown, C=US"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED" dist/app-aligned.apk
+            "$BUILD_TOOLS/apksigner" sign --ks dist/keystore.jks \
+              --ks-key-alias "$ALIAS" --ks-pass "pass:$STOREPASS" \
+              --key-pass "pass:$KEYPASS" \
+              --out dist/KernelForge-release.apk dist/app-aligned.apk
+            rm -f dist/app-aligned.apk dist/keystore.jks
+            APK=dist/KernelForge-release.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk dist/KernelForge-debug.apk
+            APK=dist/KernelForge-debug.apk
+          fi
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | head -5
+          ls -lh "$APK"
+          sha256sum "$APK" | tee "$APK.sha256"
+          {
+            echo "### KernelForge APK ($VARIANT)"
+            echo ""
+            echo "- File: \`$(basename "$APK")\` ($(du -h "$APK" | cut -f1))"
+            echo "- SHA-256: \`$(cut -d' ' -f1 "$APK.sha256")\`"
+            echo "- Install: download the artifact, unzip, open the APK on the phone (allow install from this source)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KernelForge-${{ env.VARIANT }}-APK
+          path: |
+            dist/*.apk
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30
