@@ -64,15 +64,29 @@ jobs:
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
 
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('package-lock.json') }}
+          restore-keys: gradle-
+
       - name: Build APK with Gradle
         working-directory: android
         run: |
           chmod +x gradlew
-          if [ "$VARIANT" = "release" ]; then
-            ./gradlew assembleRelease --stacktrace
-          else
-            ./gradlew assembleDebug --stacktrace
-          fi
+          TASK=assembleDebug
+          [ "$VARIANT" = "release" ] && TASK=assembleRelease
+          # Maven Central rate-limits (429) fresh runners; retry with backoff.
+          for attempt in 1 2 3; do
+            if ./gradlew "$TASK" --stacktrace; then exit 0; fi
+            echo "::warning::Gradle attempt $attempt failed; retrying after backoff"
+            sleep $((attempt * 60))
+          done
+          echo "::error::Gradle failed after 3 attempts"
+          exit 1
 
       - name: Sign + verify APK
         env:
