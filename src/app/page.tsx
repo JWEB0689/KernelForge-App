@@ -16,7 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import {
   Artifact, BuildConfig, CUSTOM_ONLY, DeviceProfile, LINKS, LOCAL_PROFILES,
-  WORKFLOW_URL, dispatchBuild, downloadArtifact, fetchProfiles, latestRun,
+  LINEAGE_WORKFLOW_URL, WORKFLOW_URL, dispatchBuild, dispatchLineage,
+  downloadArtifact, fetchProfiles, latestLineageRun, latestRun, openExternal,
   runArtifacts, validateConfig, workflowInputs, WorkflowRun,
 } from "@/lib/kernelforge";
 import {
@@ -31,12 +32,14 @@ export default function KernelForgeDashboard() {
   const [profiles, setProfiles] = useState<DeviceProfile[]>(LOCAL_PROFILES);
   const [catalogLive, setCatalogLive] = useState(false);
   const [cfg, setCfg] = useState<BuildConfig>({
-    device: "rtwo", customCodename: "", kernelRepo: "", kernelBranch: "",
+    device: "fogona", customCodename: "", kernelRepo: "", kernelBranch: "",
     defconfig: "", configFragments: "", susfsBranch: "",
     ksuVariant: "official", susfs: true, nomount: false, bbr: true,
   });
   const [token, setToken] = useState("");
   const [run, setRun] = useState<WorkflowRun | null>(null);
+  const [lineageRun, setLineageRun] = useState<WorkflowRun | null>(null);
+  const [lineageArtifacts, setLineageArtifacts] = useState<Artifact[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +92,7 @@ export default function KernelForgeDashboard() {
     setError(null);
     if (!token) {
       // No token: hand off to GitHub with exact inputs to enter.
-      window.open(WORKFLOW_URL, "_blank", "noopener,noreferrer");
+      void openExternal(WORKFLOW_URL);
       toast({ title: "Opened GitHub workflow", description: "Click Run workflow and enter the inputs shown in this app, then watch the real run here." });
       startPolling();
       return;
@@ -103,6 +106,32 @@ export default function KernelForgeDashboard() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); }
+  };
+
+  const refreshLineage = useCallback(async () => {
+    try {
+      const r = await latestLineageRun(token || undefined);
+      setLineageRun(r);
+      if (r && r.status === "completed") setLineageArtifacts(await runArtifacts(r.id, token || undefined));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [token]);
+
+  useEffect(() => { void refreshLineage(); }, [refreshLineage]);
+
+  const startLineage = async () => {
+    setError(null);
+    if (!token) {
+      void openExternal(LINEAGE_WORKFLOW_URL);
+      toast({ title: "Opened GitHub workflow", description: "Click Run workflow (branch lineage-24.0), then watch the real run here. Full ROM builds take hours." });
+      return;
+    }
+    setBusy(true);
+    try {
+      await dispatchLineage(token);
+      toast({ title: "LineageOS build dispatched", description: "Real GitHub Actions run started for fogona. This takes hours — status stays live here." });
+      setTimeout(() => void refreshLineage(), 8000);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
   };
 
   const saveToken = (value: string) => {
@@ -186,8 +215,8 @@ export default function KernelForgeDashboard() {
                         <div><span className="text-muted-foreground">Defconfig:</span> <span className="font-code text-xs">{profile.defconfig}</span></div>
                         <div><span className="text-muted-foreground">Status:</span> {profile.status} (not device-tested)</div>
                         <div className="col-span-2 flex flex-wrap gap-3">
-                          <a className="text-primary underline text-xs" href={profile.kernel_repo} target="_blank" rel="noreferrer">Kernel source</a>
-                          <a className="text-primary underline text-xs" href={profile.wiki} target="_blank" rel="noreferrer">LineageOS wiki</a>
+                          <a className="text-primary underline text-xs" href={profile.kernel_repo} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); void openExternal(profile.kernel_repo); }}>Kernel source</a>
+                          <a className="text-primary underline text-xs" href={profile.wiki} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); void openExternal(profile.wiki); }}>LineageOS wiki</a>
                         </div>
                       </div>
                     )}
@@ -217,7 +246,7 @@ export default function KernelForgeDashboard() {
                     {run ? (<>
                       <div>Status: <b>{run.status}</b>{run.conclusion ? ` · ${run.conclusion}` : ""}</div>
                       <div className="text-muted-foreground text-xs">{new Date(run.created_at).toLocaleString()}</div>
-                      <a className="text-primary underline flex items-center gap-1" href={run.html_url} target="_blank" rel="noreferrer">
+                      <a className="text-primary underline flex items-center gap-1" href={run.html_url} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); void openExternal(run.html_url); }}>
                         Run + logs on GitHub <ExternalLink className="h-3 w-3" />
                       </a>
                     </>) : <p className="text-muted-foreground">No workflow runs yet. Your first build is the end-to-end proof.</p>}
@@ -239,7 +268,7 @@ export default function KernelForgeDashboard() {
                 <CardContent className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-2"><Label>Codename (ro.product.device)</Label>
-                      <Input value={cfg.customCodename} onChange={(e) => set({ customCodename: e.target.value })} placeholder="fogna" className="bg-muted/20" /></div>
+                      <Input value={cfg.customCodename} onChange={(e) => set({ customCodename: e.target.value })} placeholder="fogona" className="bg-muted/20" /></div>
                     <div className="space-y-2"><Label>Kernel repo URL</Label>
                       <Input value={cfg.kernelRepo} onChange={(e) => set({ kernelRepo: e.target.value })} placeholder="https://github.com/LineageOS/android_kernel_motorola_…" className="bg-muted/20" /></div>
                     <div className="space-y-2"><Label>Kernel branch</Label>
@@ -266,7 +295,7 @@ export default function KernelForgeDashboard() {
                   <div className="space-y-2">
                     <Label>Exact workflow inputs for this config</Label>
                     <pre className="bg-muted/20 rounded p-3 text-xs font-code whitespace-pre-wrap">{inputsText}</pre>
-                    <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(inputsText)}>
+                    <Button variant="outline" size="sm" onClick={async () => { try { await navigator.clipboard.writeText(inputsText); toast({ title: "Copied" }); } catch { setError("Clipboard blocked — long-press the inputs text to copy it manually."); } }}>
                       <Copy className="h-4 w-4 mr-2" /> Copy inputs
                     </Button>
                   </div>
@@ -312,7 +341,7 @@ export default function KernelForgeDashboard() {
                 <CardContent className="space-y-3 text-sm">
                   {run ? (<>
                     <div>Run #{run.id}: <b>{run.status}</b>{run.conclusion ? ` · ${run.conclusion}` : ""}</div>
-                    <a className="text-primary underline flex items-center gap-1" href={run.html_url} target="_blank" rel="noreferrer">
+                    <a className="text-primary underline flex items-center gap-1" href={run.html_url} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); void openExternal(run.html_url); }}>
                       Open run + step logs <ExternalLink className="h-3 w-3" /></a>
                   </>) : <p className="text-muted-foreground">No runs yet.</p>}
                   <Button variant="outline" size="sm" onClick={() => { refreshRun(); startPolling(); }}>
@@ -343,7 +372,9 @@ export default function KernelForgeDashboard() {
                         <span className="text-muted-foreground"> · {(a.size_in_bytes / 1048576).toFixed(1)} MB{a.expired ? " · expired" : ""}</span></div>
                       {token ? (
                         <Button size="sm" disabled={a.expired} onClick={() =>
-                          downloadArtifact(a, token).catch((e) => setError(String(e)))}>
+                          downloadArtifact(a, token)
+                            .then((where) => toast({ title: "Saved", description: where }))
+                            .catch((e) => setError(String(e)))}>
                           <FileDown className="h-4 w-4 mr-2" /> Download
                         </Button>
                       ) : (
@@ -357,6 +388,65 @@ export default function KernelForgeDashboard() {
               </Card>
             )}
 
+
+            {activeTab === "lineage" && (
+              <Card className="border-border/50">
+                <CardHeader>
+                  <CardTitle className="font-headline flex items-center gap-2">
+                    <Smartphone className="h-5 w-5 text-primary" /> LineageOS — Moto G Play 2024 (fogona)
+                  </CardTitle>
+                  <CardDescription>
+                    Unofficial LineageOS from naf419&apos;s fogona device tree with KernelSU + SUSFS + BBR + LTO Thin baked into the kernel, built by GitHub
+                    Actions in this app&apos;s repo. A full ROM build takes hours; the zip +
+                    boot images land as artifacts on the run. Verify your codename is exactly
+                    fogona (XT2413) before flashing anything.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4 text-sm">
+                  <div className="flex flex-wrap gap-3">
+                    <Button onClick={startLineage} disabled={busy} className="bg-primary text-primary-foreground">
+                      <Play className="h-4 w-4 mr-2" /> {token ? "Build LineageOS for fogona" : "Open GitHub to run build"}
+                    </Button>
+                    <Button variant="outline" onClick={() => void refreshLineage()}>
+                      <RefreshCcw className="h-4 w-4 mr-2" /> Refresh run
+                    </Button>
+                  </div>
+                  {lineageRun ? (<>
+                    <div>Latest run: <b>{lineageRun.status}</b>{lineageRun.conclusion ? ` · ${lineageRun.conclusion}` : ""}
+                      <span className="text-muted-foreground"> · {new Date(lineageRun.created_at).toLocaleString()}</span></div>
+                    <a className="text-primary underline flex items-center gap-1" href={lineageRun.html_url} target="_blank" rel="noreferrer"
+                      onClick={(e) => { e.preventDefault(); void openExternal(lineageRun.html_url); }}>
+                      Run + logs on GitHub <ExternalLink className="h-3 w-3" /></a>
+                  </>) : <p className="text-muted-foreground">No LineageOS runs yet.</p>}
+                  {lineageArtifacts.map((a) => (
+                    <div key={a.id} className="flex items-center justify-between border border-border/40 rounded p-3">
+                      <div><b>{a.name}</b>
+                        <span className="text-muted-foreground"> · {(a.size_in_bytes / 1048576).toFixed(1)} MB{a.expired ? " · expired" : ""}</span></div>
+                      <a href={lineageRun?.html_url} target="_blank" rel="noreferrer"
+                        onClick={(e) => { e.preventDefault(); if (lineageRun) void openExternal(lineageRun.html_url); }}>
+                        <Button size="sm" variant="outline"><ExternalLink className="h-4 w-4 mr-2" /> Get on GitHub</Button>
+                      </a>
+                    </div>
+                  ))}
+                  <div className="border-t border-border/30 pt-3 space-y-2">
+                    <div className="font-bold">Install (from a PC, bootloader unlocked — unlock wipes the phone)</div>
+                    <pre className="bg-muted/20 rounded p-3 text-xs font-code whitespace-pre-wrap">{`fastboot flash boot boot.img
+fastboot flash init_boot init_boot.img
+fastboot flash vendor_boot vendor_boot.img
+fastboot flash vbmeta vbmeta.img
+fastboot flash dtbo dtbo.img
+fastboot flash recovery recovery.img
+# reboot into recovery, factory reset, Apply update from ADB:
+adb sideload lineage-*-UNOFFICIAL-fogona.zip`}</pre>
+                    <p className="text-xs text-muted-foreground">
+                      Back up first. Flash only fogona builds on a fogona phone — a ROM for
+                      another codename can brick it. Keep stock firmware handy to recover.
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
             {activeTab === "links" && (
               <Card className="border-border/50">
                 <CardHeader><CardTitle className="font-headline flex items-center gap-2">
@@ -364,7 +454,7 @@ export default function KernelForgeDashboard() {
                 <CardContent className="space-y-3">
                   {LINKS.map((l) => (
                     <div key={l.url} className="flex items-center justify-between gap-4">
-                      <div><a className="text-primary underline text-sm" href={l.url} target="_blank" rel="noreferrer">{l.label}</a>
+                      <div><a className="text-primary underline text-sm" href={l.url} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); void openExternal(l.url); }}>{l.label}</a>
                         <div className="text-xs text-muted-foreground">{l.note}</div></div>
                       <ExternalLink className="h-4 w-4 text-muted-foreground shrink-0" />
                     </div>
@@ -374,8 +464,8 @@ export default function KernelForgeDashboard() {
                     {profiles.map((p) => (
                       <div key={p.codename} className="text-xs flex gap-3">
                         <span className="font-code">{p.codename}</span>
-                        <a className="text-primary underline" href={p.kernel_repo} target="_blank" rel="noreferrer">source</a>
-                        <a className="text-primary underline" href={p.wiki} target="_blank" rel="noreferrer">wiki</a>
+                        <a className="text-primary underline" href={p.kernel_repo} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); void openExternal(p.kernel_repo); }}>source</a>
+                        <a className="text-primary underline" href={p.wiki} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); void openExternal(p.wiki); }}>wiki</a>
                       </div>
                     ))}
                   </div>
