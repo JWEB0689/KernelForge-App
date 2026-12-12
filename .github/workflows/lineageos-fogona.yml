@@ -316,6 +316,26 @@ jobs:
                      vbmeta_system.img dtbo.img recovery.img super.img; do
             [ -f "$OUT/$img" ] && cp "$OUT/$img" ~/fogona-out/
           done
+          # Also package the built kernel as an AnyKernel3 flashable zip
+          # (kernel-only: swaps Image in boot, flashes dtbo/vendor_dlkm/
+          # system_dlkm if present; device-locked to fogona). Flash it only
+          # over a matching LineageOS/kernel base — modules must match.
+          KIMG=""
+          for cand in "$OUT/kernel" \
+              ~/android/lineage/out/target/product/fogona/obj/KERNEL_OBJ/arch/arm64/boot/Image \
+              ~/android/lineage/out/target/product/fogona/obj/kernel/msm-5.15/arch/arm64/boot/Image; do
+            [ -f "$cand" ] && KIMG="$cand" && break
+          done
+          if [ -n "$KIMG" ]; then
+            git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git /tmp/AnyKernel3
+            curl -fsSL https://raw.githubusercontent.com/JWEB0689/android-kernel-build/main/scripts/package_anykernel.sh -o /tmp/package_anykernel.sh
+            VENDOR_DLKM="$OUT/vendor_dlkm.img" SYSTEM_DLKM="$OUT/system_dlkm.img" \
+              bash /tmp/package_anykernel.sh /tmp/AnyKernel3 "$KIMG" fogona 1 \
+              ~/fogona-out/KernelForge-fogona-AnyKernel3.zip "" "$OUT/dtbo.img"
+          else
+            echo "::warning::kernel Image not found in out/ — AnyKernel3 zip skipped"
+            find "$OUT" -maxdepth 3 -name 'Image*' -o -maxdepth 3 -name 'kernel' | head
+          fi
           cd ~/fogona-out && sha256sum * | tee SHA256SUMS.txt && ls -lh
           {
             echo "### LineageOS fogona ($BRANCH, $BUILD_TYPE)"
