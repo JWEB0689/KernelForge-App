@@ -222,10 +222,23 @@ jobs:
               "hardware/google/pixel",
               "hardware/google/pixel-sepolicy",
           }
-          import glob
+          # Only manifests default.xml actually <include>s: snippets/
+          # also holds kernel-*.xml files that are never included, and
+          # treating their projects as real broke sync (run 49052376932:
+          # "project kernel/platform/kernel-5.15/build/kernel not found").
+          def manifest_files(mf, seen=None):
+              seen = seen if seen is not None else set()
+              if mf in seen:
+                  return []
+              seen.add(mf)
+              files = [mf]
+              for inc in ET.parse(mf).getroot().findall("include"):
+                  files += manifest_files(
+                      os.path.join(os.path.dirname(mf), inc.get("name")),
+                      seen)
+              return files
           trimmed = 0
-          for mf in [".repo/manifests/default.xml"] + \
-                  glob.glob(".repo/manifests/snippets/*.xml"):
+          for mf in manifest_files(".repo/manifests/default.xml"):
               mroot = ET.parse(mf).getroot()
               for proj in mroot.findall("project"):
                   ppath = proj.get("path") or proj.get("name")
@@ -253,6 +266,11 @@ jobs:
           # Shared projects (same name, several paths) simply re-fetch.
           # NOTE: `repo list -p` returns 0 projects before any sync
           # (run 49046137680) — derive paths from the manifest XMLs.
+          # Follow <include> only: snippets/ also holds kernel-*.xml
+          # files default.xml never includes, and syncing their phantom
+          # projects failed run 49052376932 ("project
+          # kernel/platform/kernel-5.15/build/kernel not found") before
+          # the lineage/local-manifest projects were ever reached.
           python3 - <<'PYEOF'
           import glob, os, xml.etree.ElementTree as ET
           projects = []  # (name, path)
@@ -263,20 +281,27 @@ jobs:
                   return
               projects[:] = [x for x in projects if x[1] != path]
               projects.append((name, path))
-          for mf in [".repo/manifests/default.xml"] + sorted(
-                  glob.glob(".repo/manifests/snippets/*.xml")):
-              for proj in ET.parse(mf).getroot().findall("project"):
-                  add(proj)
-          for mf in sorted(glob.glob(".repo/local_manifests/*.xml")):
-              root = ET.parse(mf).getroot()
-              for el in root:
-                  if el.tag == "remove-project":
-                      projects[:] = [x for x in projects
-                                     if not (x[0] == el.get("name") and
-                                             (not el.get("path") or
-                                              x[1] == el.get("path")))]
+          def remove(el):
+              projects[:] = [x for x in projects
+                             if not (x[0] == el.get("name") and
+                                     (not el.get("path") or
+                                      x[1] == el.get("path")))]
+          def walk(mf, seen=None):
+              seen = seen if seen is not None else set()
+              if mf in seen:
+                  return
+              seen.add(mf)
+              for el in ET.parse(mf).getroot():
+                  if el.tag == "include":
+                      walk(os.path.join(os.path.dirname(mf),
+                                        el.get("name")), seen)
                   elif el.tag == "project":
                       add(el)
+                  elif el.tag == "remove-project":
+                      remove(el)
+          walk(".repo/manifests/default.xml")
+          for mf in sorted(glob.glob(".repo/local_manifests/*.xml")):
+              walk(mf)
           out = os.path.join(os.environ["TMPDIR"], "projects.txt")
           with open(out, "w") as f:
               f.write("\n".join(path for _, path in projects) + "\n")
