@@ -107,7 +107,7 @@ jobs:
       - name: Maximize build space
         uses: easimon/maximize-build-space@v10
         with:
-          root-reserve-mb: 1024
+          root-reserve-mb: 4096
           temp-reserve-mb: 100
           swap-size-mb: 4096
           build-mount-path: /home/runner/android
@@ -137,8 +137,12 @@ jobs:
           set -eux
           mkdir -p ~/android/lineage
           cd ~/android/lineage
+          # No --partial-clone/blob filter: lazy blob fetch on checkout
+          # failed deterministically for prebuilts/clang/host/linux-x86
+          # (run 49049217428: "Cannot initialize work tree", then poisoned
+          # HEAD on retries). Batched sync+prune bounds disk instead.
           repo init -u https://github.com/LineageOS/android.git \
-            -b "$BRANCH" --git-lfs --depth=1 --no-clone-bundle --partial-clone --clone-filter=blob:limit=1M
+            -b "$BRANCH" --git-lfs --depth=1 --no-clone-bundle
           mkdir -p .repo/local_manifests
           curl -fsSL "https://raw.githubusercontent.com/naf419/fogona_local_manifests/${BRANCH}/fogona.xml" \
             -o .repo/local_manifests/fogona.xml
@@ -285,17 +289,26 @@ jobs:
           for batch in "$TMPDIR"/batch-*; do
             mapfile -t paths < "$batch"
             echo "=== syncing ${#paths[@]} projects: ${paths[0]} ... ==="
-            ok=0
-            for attempt in 1 2 3; do
-              if repo sync -c --no-tags --optimized-fetch --prune \
+            if ! repo sync -c --no-tags --optimized-fetch --prune \
                    --force-sync -j8 "${paths[@]}"; then
-                ok=1; break
-              fi
-              echo "::warning::repo sync attempt $attempt failed for $batch"
-              df -h /home/runner/android
-              sleep 30
-            done
-            [ "$ok" = "1" ] || { echo "ERROR: batch $batch failed" >&2; exit 1; }
+              echo "::warning::batch $batch failed; retrying per-project"
+              df -h /home/runner/android /
+              for proj in "${paths[@]}"; do
+                if repo sync -c --no-tags --optimized-fetch --prune \
+                     --force-sync -j1 "$proj"; then
+                  continue
+                fi
+                # Failed checkout leaves poisoned state ("unparseable
+                # HEAD", run 49049217428) that plain retries cannot fix:
+                # wipe worktree + gitdir and re-sync that project clean.
+                echo "::warning::clean retry for $proj"
+                rm -rf "$proj" ".repo/projects/$proj.git"
+                repo sync -c --no-tags --optimized-fetch --prune \
+                  --force-sync -j1 "$proj" || {
+                    echo "ERROR: project $proj failed clean retry" >&2
+                    df -h /home/runner/android /; exit 1; }
+              done
+            fi
             rm -rf .repo/project-objects/* .repo/projects/*
             df -h /home/runner/android
           done
