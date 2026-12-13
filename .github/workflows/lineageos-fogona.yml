@@ -71,7 +71,7 @@ jobs:
       LTO: ${{ inputs.lto }}
       USE_CCACHE: "1"
       CCACHE_DIR: /home/runner/android/.ccache
-      CCACHE_MAXSIZE: 2G
+      CCACHE_MAXSIZE: 1G
       TMPDIR: /home/runner/android/tmp
       XDG_CACHE_HOME: /home/runner/android/.cache
       DEBIAN_FRONTEND: noninteractive
@@ -107,7 +107,7 @@ jobs:
       - name: Maximize build space
         uses: easimon/maximize-build-space@v10
         with:
-          root-reserve-mb: 512
+          root-reserve-mb: 1024
           temp-reserve-mb: 100
           swap-size-mb: 4096
           build-mount-path: /home/runner/android
@@ -235,25 +235,40 @@ jobs:
           print(open(path).read())
           PY
 
-      - name: Sync source (shallow, partial clone)
+      - name: Sync source (batched, prune object store between batches)
         run: |
           set -eux
           mkdir -p "$TMPDIR"
           cd ~/android/lineage
-          # No --fail-fast + retries: a partial-clone checkout failure
-          # (cuttlefish_vmm, run 49040505232) must not abort the whole
-          # sync; a re-run resumes from what already fetched/checked out.
-          for attempt in 1 2 3; do
-            if repo sync -c --no-tags --optimized-fetch --prune \
-                 --force-sync -j8; then
-              break
-            fi
-            echo "::warning::repo sync attempt $attempt failed"
-            df -h
-            [ "$attempt" = "3" ] && exit 1
-            sleep 30
+          # A single full sync fills the 114G build volume before checkout
+          # finishes (run 49042927946: ENOSPC at prebuilts/clang checkout):
+          # .repo/project-objects duplicates every checked-out tree.
+          # Sync in batches and delete the object store after each batch
+          # (the build step already deletes .repo entirely), so peak disk
+          # is checkout + one batch of objects, not checkout x2.
+          # Shared projects (same name, several paths) simply re-fetch.
+          repo list -p > "$TMPDIR/projects.txt"
+          wc -l "$TMPDIR/projects.txt"
+          split -l 25 -d "$TMPDIR/projects.txt" "$TMPDIR/batch-"
+          for batch in "$TMPDIR"/batch-*; do
+            mapfile -t paths < "$batch"
+            echo "=== syncing ${#paths[@]} projects: ${paths[0]} ... ==="
+            ok=0
+            for attempt in 1 2 3; do
+              if repo sync -c --no-tags --optimized-fetch --prune \
+                   --force-sync -j8 "${paths[@]}"; then
+                ok=1; break
+              fi
+              echo "::warning::repo sync attempt $attempt failed for $batch"
+              df -h /home/runner/android
+              sleep 30
+            done
+            [ "$ok" = "1" ] || { echo "ERROR: batch $batch failed" >&2; exit 1; }
+            rm -rf .repo/project-objects/* .repo/projects/*
+            df -h /home/runner/android
           done
-          df -h; du -sh ~/android/lineage/.repo ~/android/lineage 2>/dev/null || true
+          df -h
+          du -sh -- * .repo 2>/dev/null | sort -h | tail -20 || true
 
       - name: Post-sync shims (vendor common filename)
         run: |
@@ -290,18 +305,6 @@ jobs:
           i=s.index('bool ksu_uid_should_umount')
           j=s.index('#ifdef CONFIG_KSU_DISABLE_POLICY', i)
           seg=re.sub(r"\s*if \(likely\(ksu_is_manager_appid_valid\(\)\).*?return false;\s*\}", "", s[i:j], flags=re.S)
-          assert 'ksu_is_manager_appid_valid' not in seg
-          open(p,'w').write(s[:i]+seg+s[j:])
-          PYEOF'
-          import sys
-          p=sys.argv[1]; s=open(p).read()
-          i=s.index('bool ksu_uid_should_umount')
-          j=s.index('#ifdef CONFIG_KSU_DISABLE_POLICY', i)
-          seg=s[i:j].replace("""    if (likely(ksu_is_manager_appid_valid()) && unlikely(ksu_get_manager_appid() == uid % PER_USER_RANGE)) {
-              // we should not umount on manager!
-              return false;
-          }
-          ""","")
           assert 'ksu_is_manager_appid_valid' not in seg
           open(p,'w').write(s[:i]+seg+s[j:])
           PYEOF
