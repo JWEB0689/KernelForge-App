@@ -247,8 +247,40 @@ jobs:
           # (the build step already deletes .repo entirely), so peak disk
           # is checkout + one batch of objects, not checkout x2.
           # Shared projects (same name, several paths) simply re-fetch.
-          repo list -p > "$TMPDIR/projects.txt"
+          # NOTE: `repo list -p` returns 0 projects before any sync
+          # (run 49046137680) — derive paths from the manifest XMLs.
+          python3 - <<'PYEOF'
+          import glob, os, xml.etree.ElementTree as ET
+          projects = []  # (name, path)
+          def add(proj):
+              name = proj.get("name"); path = proj.get("path") or name
+              groups = (proj.get("groups") or "").split(",")
+              if "notdefault" in groups:
+                  return
+              projects[:] = [x for x in projects if x[1] != path]
+              projects.append((name, path))
+          for mf in [".repo/manifests/default.xml"] + sorted(
+                  glob.glob(".repo/manifests/snippets/*.xml")):
+              for proj in ET.parse(mf).getroot().findall("project"):
+                  add(proj)
+          for mf in sorted(glob.glob(".repo/local_manifests/*.xml")):
+              root = ET.parse(mf).getroot()
+              for el in root:
+                  if el.tag == "remove-project":
+                      projects[:] = [x for x in projects
+                                     if not (x[0] == el.get("name") and
+                                             (not el.get("path") or
+                                              x[1] == el.get("path")))]
+                  elif el.tag == "project":
+                      add(el)
+          out = os.path.join(os.environ["TMPDIR"], "projects.txt")
+          with open(out, "w") as f:
+              f.write("\n".join(path for _, path in projects) + "\n")
+          print(f"{len(projects)} projects to sync")
+          assert len(projects) > 100, "manifest parse found too few projects"
+          PYEOF
           wc -l "$TMPDIR/projects.txt"
+          head -5 "$TMPDIR/projects.txt"
           split -l 25 -d "$TMPDIR/projects.txt" "$TMPDIR/batch-"
           for batch in "$TMPDIR"/batch-*; do
             mapfile -t paths < "$batch"
