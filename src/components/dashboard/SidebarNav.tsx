@@ -42,8 +42,8 @@ export function SidebarNav({ activeTab, onTabChange }: SidebarNavProps) {
                     isActive={activeTab === item.id}
                     onClick={() => onTabChange(item.id)}
                     className={`py-6 px-4 transition-all duration-200 ${
-                      activeTab === item.id 
-                        ? "bg-primary/10 text-primary border-r-2 border-primary" 
+                      activeTab === item.id
+                        ? "bg-primary/10 text-primary border-r-2 border-primary"
                         : "text-sidebar-foreground hover:bg-muted/50"
                     }`}
                   >
@@ -57,9 +57,13 @@ export function SidebarNav({ activeTab, onTabChange }: SidebarNavProps) {
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter className="p-4 border-t border-sidebar-border">
-        <SidebarMenuButton className="py-6 text-muted-foreground hover:text-foreground">
+        <SidebarMenuButton
+          isActive={activeTab === "setup"}
+          onClick={() => onTabChange("setup")}
+          className="py-6 text-muted-foreground hover:text-foreground"
+        >
           <Settings className="h-5 w-5 mr-3" />
-          <span className="font-headline font-medium">Global Settings</span>
+          <span className="font-headline font-medium">Token &amp; Settings</span>
         </SidebarMenuButton>
       </SidebarFooter>
     </Sidebar>
