@@ -20,6 +20,8 @@ on:
     types: [opened, ready_for_review, reopened, review_requested, synchronize]
   pull_request_review_comment:
     types: [created]
+  pull_request_review:
+    types: [submitted]
   workflow_run:
     # __AUTO_MERGE_WORKFLOWS__ (deploy script injects this repo's CI names)
     workflows:
@@ -126,6 +128,19 @@ jobs:
     uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_auto_merge.yml@main
     with:
       pr_number: ${{ github.event.issue.number }}
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
+
+  # Auto-merge re-evaluation when a review is submitted (Copilot second
+  # review finishing unblocks the gate; Gemini Muse reviews are comments,
+  # covered by auto-merge-review above).
+  auto-merge-copilot:
+    if: ${{ github.event_name == 'pull_request_review' && github.event.pull_request.state == 'open' && contains(github.event.review.user.login, 'copilot') }}
+    uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_auto_merge.yml@main
+    with:
+      pr_number: ${{ github.event.pull_request.number }}
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
