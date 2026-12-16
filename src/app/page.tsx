@@ -117,6 +117,7 @@ export default function KernelForgeDashboard() {
       setLineageRun(r);
       setError(null);
       if (r && r.status === "completed") {
+        setLineageArtifacts([]);
         setLineageArtifacts(await runArtifacts(r.id, token || undefined, APP_REPO));
       } else {
         setLineageArtifacts([]);
@@ -187,7 +188,7 @@ export default function KernelForgeDashboard() {
         <main className="p-6">
           <div className="max-w-7xl mx-auto space-y-8">
             {error && (
-              <Card className="border-red-500/50">
+              <Card className="border-red-500/50" role="alert">
                 <CardContent className="pt-4 flex items-start justify-between gap-2 text-sm text-red-400">
                   <div className="flex gap-2">
                     <TriangleAlert className="h-4 w-4 shrink-0 mt-0.5" />
