@@ -15,14 +15,14 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Artifact, BuildConfig, CUSTOM_ONLY, DeviceProfile, LINKS, LOCAL_PROFILES,
+  APP_REPO, Artifact, BuildConfig, CUSTOM_ONLY, DeviceProfile, LINKS, LOCAL_PROFILES,
   LINEAGE_WORKFLOW_URL, WORKFLOW_URL, dispatchBuild, dispatchLineage,
   downloadArtifact, fetchProfiles, latestLineageRun, latestRun, openExternal,
   runArtifacts, validateConfig, workflowInputs, WorkflowRun,
 } from "@/lib/kernelforge";
 import {
   Cpu, Play, RefreshCcw, ShieldAlert, CheckCircle2, FileDown, ExternalLink,
-  Smartphone, Link2, KeyRound, TriangleAlert, Copy, Trash2,
+  Smartphone, Link2, KeyRound, TriangleAlert, Copy, Trash2, X,
 } from "lucide-react";
 
 const TOKEN_KEY = "kernelforge.github_token";
@@ -50,7 +50,7 @@ export default function KernelForgeDashboard() {
   const set = (patch: Partial<BuildConfig>) => setCfg((c) => ({ ...c, ...patch }));
 
   useEffect(() => {
-    setToken(localStorage.getItem(TOKEN_KEY) ?? "");
+    setToken((localStorage.getItem(TOKEN_KEY) ?? "").trim());
     fetchProfiles()
       .then(({ profiles: p, live }) => { setProfiles(p); setCatalogLive(live); })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
@@ -60,9 +60,12 @@ export default function KernelForgeDashboard() {
     try {
       const r = await latestRun(token || undefined);
       setRun(r);
+      setError(null);
       if (r && r.status === "completed") {
         setArtifacts(await runArtifacts(r.id, token || undefined));
         if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+      } else {
+        setArtifacts([]);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -112,7 +115,13 @@ export default function KernelForgeDashboard() {
     try {
       const r = await latestLineageRun(token || undefined);
       setLineageRun(r);
-      if (r && r.status === "completed") setLineageArtifacts(await runArtifacts(r.id, token || undefined));
+      setError(null);
+      if (r && r.status === "completed") {
+        setLineageArtifacts([]);
+        setLineageArtifacts(await runArtifacts(r.id, token || undefined, APP_REPO));
+      } else {
+        setLineageArtifacts([]);
+      }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }, [token]);
 
@@ -135,8 +144,9 @@ export default function KernelForgeDashboard() {
   };
 
   const saveToken = (value: string) => {
-    setToken(value);
-    if (value) localStorage.setItem(TOKEN_KEY, value);
+    const clean = value.trim();
+    setToken(clean);
+    if (clean) localStorage.setItem(TOKEN_KEY, clean);
     else localStorage.removeItem(TOKEN_KEY);
   };
 
@@ -178,9 +188,17 @@ export default function KernelForgeDashboard() {
         <main className="p-6">
           <div className="max-w-7xl mx-auto space-y-8">
             {error && (
-              <Card className="border-red-500/50"><CardContent className="pt-4 flex gap-2 text-sm text-red-400">
-                <TriangleAlert className="h-4 w-4 shrink-0" /> {error}
-              </CardContent></Card>
+              <Card className="border-red-500/50" role="alert">
+                <CardContent className="pt-4 flex items-start justify-between gap-2 text-sm text-red-400">
+                  <div className="flex gap-2">
+                    <TriangleAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                  <Button size="icon" variant="ghost" className="h-6 w-6 shrink-0 text-red-400 hover:text-red-300" aria-label="Dismiss error" onClick={() => setError(null)}>
+                    <X className="h-4 w-4" />
+                  </Button>
+                </CardContent>
+              </Card>
             )}
 
 
@@ -341,7 +359,13 @@ export default function KernelForgeDashboard() {
                 </CardHeader>
                 <CardContent className="space-y-5">
                   <div className="space-y-2"><Label>KernelSU variant</Label>
-                    <Select value={cfg.ksuVariant} onValueChange={(v) => set({ ksuVariant: v as BuildConfig["ksuVariant"] })}>
+                    <Select
+                      value={cfg.ksuVariant}
+                      onValueChange={(v) => {
+                        const ksuVariant = v as BuildConfig["ksuVariant"];
+                        set(ksuVariant === "off" ? { ksuVariant, susfs: false } : { ksuVariant });
+                      }}
+                    >
                       <SelectTrigger className="bg-muted/20"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="off">Off (stock kernel)</SelectItem>
@@ -357,7 +381,11 @@ export default function KernelForgeDashboard() {
                     <div key={key} className="flex items-center justify-between">
                       <div><div className="font-bold text-sm">{label}</div>
                         <div className="text-xs text-muted-foreground">{note}</div></div>
-                      <Switch checked={cfg[key]} onCheckedChange={(v) => set({ [key]: v })} />
+                      <Switch
+                        checked={cfg[key]}
+                        disabled={key === "susfs" && cfg.ksuVariant === "off"}
+                        onCheckedChange={(v) => set({ [key]: v })}
+                      />
                     </div>
                   ))}
                 </CardContent>
@@ -404,13 +432,13 @@ export default function KernelForgeDashboard() {
                         <Button size="sm" disabled={a.expired} onClick={() =>
                           downloadArtifact(a, token)
                             .then((where) => toast({ title: "Saved", description: where }))
-                            .catch((e) => setError(String(e)))}>
+                            .catch((e) => setError(e instanceof Error ? e.message : String(e)))}>
                           <FileDown className="h-4 w-4 mr-2" /> Download
                         </Button>
                       ) : (
-                        <a href={run?.html_url} target="_blank" rel="noreferrer">
-                          <Button size="sm" variant="outline"><ExternalLink className="h-4 w-4 mr-2" /> Get on GitHub</Button>
-                        </a>
+                        <Button size="sm" variant="outline" disabled={!run} onClick={() => run && void openExternal(run.html_url)}>
+                          <ExternalLink className="h-4 w-4 mr-2" /> Get on GitHub
+                        </Button>
                       )}
                     </div>
                   ))}
@@ -452,10 +480,9 @@ export default function KernelForgeDashboard() {
                     <div key={a.id} className="flex items-center justify-between border border-border/40 rounded p-3">
                       <div><b>{a.name}</b>
                         <span className="text-muted-foreground"> · {(a.size_in_bytes / 1048576).toFixed(1)} MB{a.expired ? " · expired" : ""}</span></div>
-                      <a href={lineageRun?.html_url} target="_blank" rel="noreferrer"
-                        onClick={(e) => { e.preventDefault(); if (lineageRun) void openExternal(lineageRun.html_url); }}>
-                        <Button size="sm" variant="outline"><ExternalLink className="h-4 w-4 mr-2" /> Get on GitHub</Button>
-                      </a>
+                      <Button size="sm" variant="outline" disabled={!lineageRun} onClick={() => lineageRun && void openExternal(lineageRun.html_url)}>
+                        <ExternalLink className="h-4 w-4 mr-2" /> Get on GitHub
+                      </Button>
                     </div>
                   ))}
                   <div className="border-t border-border/30 pt-3 space-y-2">

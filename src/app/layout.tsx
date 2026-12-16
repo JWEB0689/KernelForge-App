@@ -1,14 +1,15 @@
 import type {Metadata, Viewport} from 'next';
+import {Toaster} from '@/components/ui/toaster';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Lineage Kernelcrafter',
-  description: 'Specialized Android kernel development app for SM8550',
-  manifest: '/manifest.json',
+  title: 'KernelForge',
+  description: 'Per-device Motorola Android kernel & LineageOS builder via GitHub Actions',
+  manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'K-Crafter',
+    title: 'KernelForge',
   },
   formatDetection: {
     telephone: false,
@@ -19,8 +20,6 @@ export const viewport: Viewport = {
   themeColor: '#00ff55',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 };
 
 export default function RootLayout({
@@ -40,6 +39,7 @@ export default function RootLayout({
       </head>
       <body className="font-body antialiased" suppressHydrationWarning>
         {children}
+        <Toaster />
       </body>
     </html>
   );

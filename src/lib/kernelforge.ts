@@ -5,12 +5,23 @@ import { Browser } from "@capacitor/browser";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import catalog from "./devices.json";
 
-/** Open a link in the system browser on Android (never trap the WebView). */
+const GITHUB_REPO_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\.git)?\/?$/;
+
+/** Open an http(s) link in the system browser on Android (never trap the WebView). */
 export async function openExternal(url: string): Promise<void> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Invalid external URL");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`Blocked non-HTTP URL protocol: ${parsed.protocol}`);
+  }
   if (Capacitor.isNativePlatform()) {
-    await Browser.open({ url });
+    await Browser.open({ url: parsed.toString() });
   } else {
-    window.open(url, "_blank", "noopener,noreferrer");
+    window.open(parsed.toString(), "_blank", "noopener,noreferrer");
   }
 }
 
@@ -85,15 +96,21 @@ export function workflowInputs(cfg: BuildConfig): Record<string, string | boolea
 
 /** Validate before dispatch; returns an error message or null. */
 export function validateConfig(cfg: BuildConfig, profiles: DeviceProfile[]): string | null {
+  const repo = cfg.kernelRepo.trim();
   if (cfg.device === "custom") {
     if (!/^[a-z0-9_]+$/.test(cfg.customCodename.trim().toLowerCase()))
       return "Custom profile: enter the exact codename (ro.product.device, lowercase).";
-    if (!cfg.kernelRepo.trim().startsWith("https://github.com/"))
-      return "Custom profile: kernel repo must be an https://github.com/ URL for YOUR device.";
+    if (!GITHUB_REPO_RE.test(repo))
+      return "Custom profile: kernel repo must be a valid https://github.com/owner/repo URL for YOUR device.";
     if (!cfg.kernelBranch.trim()) return "Custom profile: kernel branch is required.";
     if (!cfg.defconfig.trim()) return "Custom profile: defconfig is required.";
-  } else if (!profiles.some((p) => p.codename === cfg.device)) {
-    return `Unsupported codename "${cfg.device}". There is no universal Motorola kernel — pick a profile or use Custom with your device's own kernel source.`;
+  } else {
+    if (!profiles.some((p) => p.codename === cfg.device)) {
+      return `Unsupported codename "${cfg.device}". There is no universal Motorola kernel — pick a profile or use Custom with your device's own kernel source.`;
+    }
+    if (repo && !GITHUB_REPO_RE.test(repo)) {
+      return "Kernel repo override must be a valid https://github.com/owner/repo URL.";
+    }
   }
   if (cfg.susfs && cfg.ksuVariant === "off") return "SUSFS requires KernelSU (official or next).";
   return null;
@@ -123,7 +140,8 @@ function headers(token?: string): HeadersInit {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
   };
-  if (token) h.Authorization = `Bearer ${token}`;
+  const trimmed = token?.trim();
+  if (trimmed) h.Authorization = `Bearer ${trimmed}`;
   return h;
 }
 
@@ -153,14 +171,40 @@ export async function latestRun(token?: string): Promise<WorkflowRun | null> {
   return (data.workflow_runs?.[0] as WorkflowRun) ?? null;
 }
 
-export async function runArtifacts(runId: number, token?: string): Promise<Artifact[]> {
-  const res = await fetch(`${API}/repos/${BUILDER_REPO}/actions/runs/${runId}/artifacts`, {
+export async function runArtifacts(
+  runId: number,
+  token?: string,
+  repo: string = BUILDER_REPO,
+): Promise<Artifact[]> {
+  const res = await fetch(`${API}/repos/${repo}/actions/runs/${runId}/artifacts`, {
     headers: headers(token),
     cache: "no-store",
   });
   if (!res.ok) throw new Error(`Artifact lookup failed (${res.status})`);
   const data = await res.json();
   return (data.artifacts ?? []) as Artifact[];
+}
+
+export function sanitizeArtifactFilename(name: string): string {
+  const safe = name
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .replace(/\.{2,}/g, "_")
+    .replace(/^[._]+/, "");
+  return `${safe || "artifact"}.zip`;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const idx = result.indexOf(",");
+      if (idx === -1) reject(new Error("Failed to encode artifact"));
+      else resolve(result.slice(idx + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to read artifact"));
+    reader.readAsDataURL(blob);
+  });
 }
 
 /**
@@ -170,20 +214,18 @@ export async function runArtifacts(runId: number, token?: string): Promise<Artif
  * Returns where the file landed (native path or "browser download").
  */
 export async function downloadArtifact(artifact: Artifact, token: string): Promise<string> {
+  if (!artifact.archive_download_url.startsWith(`${API}/`)) {
+    throw new Error("Refused to send GitHub token to non-GitHub artifact URL.");
+  }
   const res = await fetch(artifact.archive_download_url, { headers: headers(token) });
   if (!res.ok) throw new Error(`Artifact download failed (${res.status})`);
   const blob = await res.blob();
-  const filename = `${artifact.name}.zip`;
+  const filename = sanitizeArtifactFilename(artifact.name);
   if (Capacitor.isNativePlatform()) {
-    const buf = new Uint8Array(await blob.arrayBuffer());
-    let binary = "";
-    const CHUNK = 0x8000;
-    for (let i = 0; i < buf.length; i += CHUNK) {
-      binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
-    }
+    const data = await blobToBase64(blob);
     const written = await Filesystem.writeFile({
       path: `KernelForge/${filename}`,
-      data: btoa(binary),
+      data,
       directory: Directory.Documents,
       recursive: true,
     });
