@@ -24,6 +24,8 @@ jobs:
     uses: JWEB0689/pr-agent-settings/.github/workflows/pr_agent.yml@main
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
 
   # /sign-off — apply every PR-Agent code suggestion and commit in one shot
   sign-off:
@@ -34,6 +36,8 @@ jobs:
       pr_number: ${{ github.event.issue.number }}
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
 
   # Per-finding checkboxes — ticking Apply or Resolve on the fixer comment
   # (an edited comment) runs the fixer for just that selection
@@ -45,6 +49,8 @@ jobs:
       pr_number: ${{ github.event.issue.number }}
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
 
   # Sign-Off checkbox — ticking 'Sign-Off & Commit All Fixes' on the review
   # or fixer comment (an edited comment) applies every fix in one shot
@@ -56,6 +62,8 @@ jobs:
       pr_number: ${{ github.event.issue.number }}
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
 
   # Auto-review on PR open (Qodo-style). Open/ready only, not every push —
   # comment /review to re-run. Dependabot PRs use the two-stage pipeline.
@@ -64,6 +72,8 @@ jobs:
     uses: JWEB0689/pr-agent-settings/.github/workflows/pr_agent.yml@main
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
 
   # /ask on a diff line (review comment) — ask_line with line context
   ask-line:
@@ -71,3 +81,5 @@ jobs:
     uses: JWEB0689/pr-agent-settings/.github/workflows/pr_agent.yml@main
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
