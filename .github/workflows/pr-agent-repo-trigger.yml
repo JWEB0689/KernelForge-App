@@ -4,6 +4,8 @@ name: PR-Agent + Sign-off
 # It wires every Gemini Muse slash command (comment /help on a PR)
 # and /sign-off so they only run when JWEB0689 explicitly comments them on a PR.
 #
+# v9 (Dec 16 2026): Copilot removed (Jeremy: causing problems) —
+# Gemini Muse is the only reviewer again.
 # v8 (Dec 16 2026): unified loop — auto-merge evaluation on CI completion
 # and on review-state updates. Every PR auto-merges when green (review
 # clean + real checks green); failing checks/findings go to autofix on
@@ -20,17 +22,13 @@ on:
     types: [opened, ready_for_review, reopened, review_requested, synchronize]
   pull_request_review_comment:
     types: [created]
-  pull_request_review:
-    types: [submitted]
   workflow_run:
     # __AUTO_MERGE_WORKFLOWS__ (deploy script injects this repo's CI names)
     workflows:
       - "Build Android APK"
       - "CodeQL Advanced"
       - "Build LineageOS (fogona)"
-      - "Copilot"
       - "GitHub Advanced Security"
-      - "Copilot cloud agent"
       - "Dependabot Updates"
     types: [completed]
 
@@ -133,15 +131,3 @@ jobs:
       MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
       MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
 
-  # Auto-merge re-evaluation when a review is submitted (Copilot second
-  # review finishing unblocks the gate; Gemini Muse reviews are comments,
-  # covered by auto-merge-review above).
-  auto-merge-copilot:
-    if: ${{ github.event_name == 'pull_request_review' && github.event.pull_request.state == 'open' && contains(github.event.review.user.login, 'copilot') }}
-    uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_auto_merge.yml@main
-    with:
-      pr_number: ${{ github.event.pull_request.number }}
-    secrets:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
-      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
