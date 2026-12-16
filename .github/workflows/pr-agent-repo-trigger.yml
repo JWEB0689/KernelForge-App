@@ -1,14 +1,16 @@
 name: PR-Agent + Sign-off
 
 # Copy this file into each repo's .github/workflows/ directory.
-# It wires PR-Agent auto-review on PR events and a /sign-off comment
-# command that applies all PR-Agent review suggestions and commits them.
+# It wires Gemini Muse PR-Agent commands (/review, /improve, /describe, /ask)
+# and /sign-off so they only run when JWEB0689 explicitly comments them on a PR.
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize]
   issue_comment:
     types: [created, edited]
+  pull_request:
+    types: [opened, ready_for_review]
+  pull_request_review_comment:
+    types: [created]
 
 permissions:
   contents: write
@@ -16,16 +18,16 @@ permissions:
   issues: write
 
 jobs:
-  # Auto-review on PR events — runs PR-Agent with your global .pr_agent.toml
+  # Command-only PR-Agent — runs only when JWEB0689 comments /review, /improve, /describe, or /ask
   pr_agent:
-    if: ${{ github.event_name == 'pull_request' || (github.event.issue.pull_request && github.event.sender.type != 'Bot') }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && github.event.issue.state == 'open' && github.event.sender.login == 'JWEB0689' && (startsWith(github.event.comment.body, '/review') || startsWith(github.event.comment.body, '/improve') || startsWith(github.event.comment.body, '/describe') || startsWith(github.event.comment.body, '/ask') || startsWith(github.event.comment.body, '/help') || startsWith(github.event.comment.body, '/cheat_sheet') || startsWith(github.event.comment.body, '/similar_issue') || startsWith(github.event.comment.body, '/find_similar_component') || startsWith(github.event.comment.body, '/update_changelog') || startsWith(github.event.comment.body, '/test') || startsWith(github.event.comment.body, '/add_docs') || startsWith(github.event.comment.body, '/analyze') || startsWith(github.event.comment.body, '/custom_prompt')) }}
     uses: JWEB0689/pr-agent-settings/.github/workflows/pr_agent.yml@main
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
   # /sign-off — apply every PR-Agent code suggestion and commit in one shot
   sign-off:
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && contains(github.event.comment.body, '/sign-off') && github.event.sender.type != 'Bot' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && github.event.issue.state == 'open' && github.event.sender.login == 'JWEB0689' && startsWith(github.event.comment.body, '/sign-off') }}
     uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_autofix.yml@main
     with:
       mode: pr
@@ -36,7 +38,7 @@ jobs:
   # Per-finding checkboxes — ticking Apply or Resolve on the fixer comment
   # (an edited comment) runs the fixer for just that selection
   fix-select:
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'edited' && github.event.issue.pull_request && github.event.sender.type != 'Bot' && (contains(github.event.comment.body, '<!-- muse-fix:') || contains(github.event.comment.body, '<!-- muse-resolve:')) }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'edited' && github.event.issue.pull_request && github.event.issue.state == 'open' && github.event.sender.login == 'JWEB0689' && (contains(github.event.comment.body, '<!-- muse-fix:') || contains(github.event.comment.body, '<!-- muse-resolve:')) }}
     uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_autofix.yml@main
     with:
       mode: pr
@@ -47,10 +49,25 @@ jobs:
   # Sign-Off checkbox — ticking 'Sign-Off & Commit All Fixes' on the review
   # or fixer comment (an edited comment) applies every fix in one shot
   sign-off-checkbox:
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'edited' && github.event.issue.pull_request && github.event.sender.type != 'Bot' && contains(github.event.comment.body, '- [x] <!-- muse-sign-off -->') }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'edited' && github.event.issue.pull_request && github.event.issue.state == 'open' && github.event.sender.login == 'JWEB0689' && contains(github.event.comment.body, '- [x] <!-- muse-sign-off -->') }}
     uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_autofix.yml@main
     with:
       mode: pr
       pr_number: ${{ github.event.issue.number }}
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+  # Auto-review on PR open (Qodo-style). Open/ready only, not every push —
+  # comment /review to re-run. Dependabot PRs use the two-stage pipeline.
+  auto-review:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: JWEB0689/pr-agent-settings/.github/workflows/pr_agent.yml@main
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+  # /ask on a diff line (review comment) — ask_line with line context
+  ask-line:
+    if: ${{ github.event_name == 'pull_request_review_comment' && github.event.action == 'created' && github.event.pull_request.state == 'open' && github.event.sender.login == 'JWEB0689' && startsWith(github.event.comment.body, '/ask') }}
+    uses: JWEB0689/pr-agent-settings/.github/workflows/pr_agent.yml@main
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
