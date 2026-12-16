@@ -116,7 +116,6 @@ jobs:
           remove-haskell: "true"
           remove-codeql: "true"
           remove-docker-images: "true"
-          remove-large-packages: "true"
 
       - name: Show disk + memory
         run: |
@@ -222,6 +221,13 @@ jobs:
               "hardware/google/pixel",
               "hardware/google/pixel-sepolicy",
           }
+          # Soong registers module types (e.g. csuite_test) from these tiny test/ repos;
+          # trimming test/app_compat/csuite broke soong bootstrap on run 49055483602.
+          keep_exact = {
+              "test/app_compat/csuite",
+              "test/suite_harness",
+              "test/robolectric-extensions",
+          }
           # Only manifests default.xml actually <include>s: snippets/
           # also holds kernel-*.xml files that are never included, and
           # treating their projects as real broke sync (run 49052376932:
@@ -242,7 +248,7 @@ jobs:
               mroot = ET.parse(mf).getroot()
               for proj in mroot.findall("project"):
                   ppath = proj.get("path") or proj.get("name")
-                  if ppath in trim_exact or ppath.startswith(trim_prefixes):
+                  if ppath not in keep_exact and (ppath in trim_exact or ppath.startswith(trim_prefixes)):
                       root.append(ET.Element("remove-project", {
                           "name": proj.get("name"), "path": ppath,
                           "optional": "true"}))

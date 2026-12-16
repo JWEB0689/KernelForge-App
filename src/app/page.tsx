@@ -15,8 +15,9 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import {
-  APP_REPO, Artifact, BuildConfig, CUSTOM_ONLY, DeviceProfile, LINKS, LOCAL_PROFILES,
-  LINEAGE_WORKFLOW_URL, WORKFLOW_URL, dispatchBuild, dispatchLineage,
+  APP_REPO, Artifact, BuildConfig, CUSTOM_ONLY, DEFAULT_LINEAGE_CONFIG, DeviceProfile,
+  LINKS, LOCAL_PROFILES, LINEAGE_WORKFLOW_URL, LineageBuildConfig, WORKFLOW_URL,
+  dispatchBuild, dispatchLineage,
   downloadArtifact, fetchProfiles, latestLineageRun, latestRun, openExternal,
   runArtifacts, validateConfig, workflowInputs, WorkflowRun,
 } from "@/lib/kernelforge";
@@ -38,12 +39,14 @@ export default function KernelForgeDashboard() {
   });
   const [token, setToken] = useState("");
   const [run, setRun] = useState<WorkflowRun | null>(null);
+  const [lineageCfg, setLineageCfg] = useState<LineageBuildConfig>(DEFAULT_LINEAGE_CONFIG);
   const [lineageRun, setLineageRun] = useState<WorkflowRun | null>(null);
   const [lineageArtifacts, setLineageArtifacts] = useState<Artifact[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lineagePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const { toast } = useToast();
 
   const profile = profiles.find((p) => p.codename === cfg.device);
@@ -119,26 +122,48 @@ export default function KernelForgeDashboard() {
       if (r && r.status === "completed") {
         setLineageArtifacts([]);
         setLineageArtifacts(await runArtifacts(r.id, token || undefined, APP_REPO));
+        if (lineagePollRef.current) { clearInterval(lineagePollRef.current); lineagePollRef.current = null; }
       } else {
         setLineageArtifacts([]);
       }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }, [token]);
 
-  useEffect(() => { void refreshLineage(); }, [refreshLineage]);
+  const refreshLineageRef = useRef(refreshLineage);
+  useEffect(() => {
+    refreshLineageRef.current = refreshLineage;
+  });
+
+  useEffect(() => {
+    void refreshLineage();
+    return () => {
+      if (lineagePollRef.current) clearInterval(lineagePollRef.current);
+    };
+  }, [refreshLineage]);
+
+  const startLineagePolling = () => {
+    if (lineagePollRef.current) clearInterval(lineagePollRef.current);
+    lineagePollRef.current = setInterval(() => void refreshLineageRef.current(), 30000);
+  };
 
   const startLineage = async () => {
+    if (lineageCfg.susfs && !lineageCfg.kernelsu) {
+      setError("SUSFS4KSU requires KernelSU to be enabled.");
+      return;
+    }
     setError(null);
     if (!token) {
       void openExternal(LINEAGE_WORKFLOW_URL);
-      toast({ title: "Opened GitHub workflow", description: "Click Run workflow (branch lineage-24.0), then watch the real run here. Full ROM builds take hours." });
+      toast({ title: "Opened GitHub workflow", description: `Click Run workflow (branch ${lineageCfg.branch}), then watch the real run here. Full ROM builds take hours.` });
+      startLineagePolling();
       return;
     }
     setBusy(true);
     try {
-      await dispatchLineage(token);
-      toast({ title: "LineageOS build dispatched", description: "Real GitHub Actions run started for fogona. This takes hours — status stays live here." });
-      setTimeout(() => void refreshLineage(), 8000);
+      await dispatchLineage(token, lineageCfg);
+      toast({ title: "LineageOS build dispatched", description: `Started fogona (${lineageCfg.branch}) with KernelSU=${lineageCfg.kernelsu}, SUSFS=${lineageCfg.susfs}. Polling status…` });
+      setTimeout(() => void refreshLineageRef.current(), 8000);
+      startLineagePolling();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
@@ -332,7 +357,7 @@ export default function KernelForgeDashboard() {
                     <Label className="flex items-center gap-2"><KeyRound className="h-4 w-4" /> GitHub token (optional, for in-app dispatch)</Label>
                     <div className="flex gap-2">
                       <Input type="password" value={token} onChange={(e) => saveToken(e.target.value)}
-                        placeholder="Fine-grained PAT with Actions read/write on android-kernel-build" className="bg-muted/20" />
+                        placeholder="Fine-grained PAT with Actions read/write on android-kernel-build & KernelForge-App" className="bg-muted/20" />
                       <Button variant="outline" onClick={() => saveToken("")}><Trash2 className="h-4 w-4 mr-2" /> Clear</Button>
                     </div>
                     <p className="text-xs text-muted-foreground">
@@ -461,6 +486,48 @@ export default function KernelForgeDashboard() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4 text-sm">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 rounded border border-border/30 p-4 bg-muted/10">
+                    <div className="space-y-2">
+                      <Label>LineageOS branch</Label>
+                      <Select
+                        value={lineageCfg.branch}
+                        onValueChange={(v) => setLineageCfg((c) => ({ ...c, branch: v as LineageBuildConfig["branch"] }))}
+                      >
+                        <SelectTrigger className="bg-muted/20"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="lineage-24.0">lineage-24.0 (default)</SelectItem>
+                          <SelectItem value="lineage-23.2">lineage-23.2</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div><div className="font-bold text-xs">KernelSU (v3.3.2)</div>
+                          <div className="text-xs text-muted-foreground">Bake kernel-level root into boot image</div></div>
+                        <Switch
+                          checked={lineageCfg.kernelsu}
+                          onCheckedChange={(v) => setLineageCfg((c) => ({ ...c, kernelsu: v, susfs: v ? c.susfs : false }))}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <div><div className="font-bold text-xs">SUSFS4KSU (gki-android13-5.15)</div>
+                          <div className="text-xs text-muted-foreground">Root hiding; requires KernelSU</div></div>
+                        <Switch
+                          checked={lineageCfg.susfs}
+                          disabled={!lineageCfg.kernelsu}
+                          onCheckedChange={(v) => setLineageCfg((c) => ({ ...c, susfs: v }))}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <div><div className="font-bold text-xs">TCP BBR</div>
+                          <div className="text-xs text-muted-foreground">Default congestion control</div></div>
+                        <Switch
+                          checked={lineageCfg.bbr}
+                          onCheckedChange={(v) => setLineageCfg((c) => ({ ...c, bbr: v }))}
+                        />
+                      </div>
+                    </div>
+                  </div>
                   <div className="flex flex-wrap gap-3">
                     <Button onClick={startLineage} disabled={busy} className="bg-primary text-primary-foreground">
                       <Play className="h-4 w-4 mr-2" /> {token ? "Build LineageOS for fogona" : "Open GitHub to run build"}
@@ -480,9 +547,18 @@ export default function KernelForgeDashboard() {
                     <div key={a.id} className="flex items-center justify-between border border-border/40 rounded p-3">
                       <div><b>{a.name}</b>
                         <span className="text-muted-foreground"> · {(a.size_in_bytes / 1048576).toFixed(1)} MB{a.expired ? " · expired" : ""}</span></div>
-                      <Button size="sm" variant="outline" disabled={!lineageRun} onClick={() => lineageRun && void openExternal(lineageRun.html_url)}>
-                        <ExternalLink className="h-4 w-4 mr-2" /> Get on GitHub
-                      </Button>
+                      {token ? (
+                        <Button size="sm" disabled={a.expired} onClick={() =>
+                          downloadArtifact(a, token)
+                            .then((where) => toast({ title: "Saved", description: where }))
+                            .catch((e) => setError(e instanceof Error ? e.message : String(e)))}>
+                          <FileDown className="h-4 w-4 mr-2" /> Download
+                        </Button>
+                      ) : (
+                        <Button size="sm" variant="outline" disabled={!lineageRun} onClick={() => lineageRun && void openExternal(lineageRun.html_url)}>
+                          <ExternalLink className="h-4 w-4 mr-2" /> Get on GitHub
+                        </Button>
+                      )}
                     </div>
                   ))}
                   <div className="border-t border-border/30 pt-3 space-y-2">

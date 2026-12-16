@@ -248,13 +248,48 @@ export const LINEAGE_WORKFLOW_FILE = "lineageos-fogona.yml";
 export const LINEAGE_WORKFLOW_URL = `https://github.com/${APP_REPO}/actions/workflows/${LINEAGE_WORKFLOW_FILE}`;
 export const APK_WORKFLOW_URL = `https://github.com/${APP_REPO}/actions/workflows/android-build.yml`;
 
-export async function dispatchLineage(token: string, branch = "lineage-24.0"): Promise<void> {
+export interface LineageBuildConfig {
+  branch: "lineage-24.0" | "lineage-23.2";
+  buildType: "userdebug" | "user" | "eng";
+  kernelsu: boolean;
+  susfs: boolean;
+  bbr: boolean;
+  lto: "thin" | "full" | "none";
+}
+
+export const DEFAULT_LINEAGE_CONFIG: LineageBuildConfig = {
+  branch: "lineage-24.0",
+  buildType: "userdebug",
+  kernelsu: true,
+  susfs: true,
+  bbr: true,
+  lto: "thin",
+};
+
+export async function dispatchLineage(
+  token: string,
+  opts: Partial<LineageBuildConfig> = {},
+): Promise<void> {
+  const cfg: LineageBuildConfig = { ...DEFAULT_LINEAGE_CONFIG, ...opts };
+  if (cfg.susfs && !cfg.kernelsu) {
+    throw new Error("SUSFS4KSU requires KernelSU to be enabled.");
+  }
   const res = await fetch(
     `${API}/repos/${APP_REPO}/actions/workflows/${LINEAGE_WORKFLOW_FILE}/dispatches`,
     {
       method: "POST",
       headers: { ...headers(token), "Content-Type": "application/json" },
-      body: JSON.stringify({ ref: "main", inputs: { branch, build_type: "userdebug", kernelsu: true, susfs: true, bbr: true, lto: "thin" } }),
+      body: JSON.stringify({
+        ref: "main",
+        inputs: {
+          branch: cfg.branch,
+          build_type: cfg.buildType,
+          kernelsu: cfg.kernelsu,
+          susfs: cfg.susfs,
+          bbr: cfg.bbr,
+          lto: cfg.lto,
+        },
+      }),
     },
   );
   if (!res.ok) {
