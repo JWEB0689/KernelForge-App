@@ -8,7 +8,7 @@ on:
   issue_comment:
     types: [created, edited]
   pull_request:
-    types: [opened, ready_for_review, reopened, review_requested]
+    types: [opened, ready_for_review, reopened, review_requested, synchronize]
   pull_request_review_comment:
     types: [created]
 
